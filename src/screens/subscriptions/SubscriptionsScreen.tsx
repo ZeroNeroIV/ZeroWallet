@@ -31,6 +31,7 @@ import type { StackNavigationProp } from '@react-navigation/stack';
 import type { MainStackParamList } from '../../types/navigation';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useAuthStore } from '../../store/authStore';
+import { AccountRepository } from '../../database/repositories/AccountRepository';
 import { SubscriptionRepository } from '../../database/repositories/SubscriptionRepository';
 import { CategoryRepository } from '../../database/repositories/CategoryRepository';
 import type { Subscription, Category } from '../../types/models';
@@ -57,13 +58,12 @@ export default function SubscriptionsScreen() {
   const themeColors = useThemeColors();
 
   const [subscriptions, setSubscriptions] = useState<SubscriptionWithCategory[]>([]);
-  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [accountCurrency, setAccountCurrency] = useState<string>('USD');
 
   const styles = useMemo(() => createStyles(themeColors), [themeColors]);
 
-  const loadSubscriptions = async () => {
+  const loadSubscriptions = useCallback(async () => {
     if (!currentAccountId) return;
 
     try {
@@ -71,7 +71,6 @@ export default function SubscriptionsScreen() {
       const categoryRepo = new CategoryRepository();
 
       try {
-        const { AccountRepository } = await import('../../database/repositories/AccountRepository');
         const acc = await new AccountRepository().findById(currentAccountId);
         if (acc?.currency) {
           setAccountCurrency(acc.currency);
@@ -98,21 +97,20 @@ export default function SubscriptionsScreen() {
       console.error('[SubscriptionsScreen] Failed to load subscriptions:', error);
       Alert.alert('Error', 'Failed to load subscriptions');
     } finally {
-      setLoading(false);
       setRefreshing(false);
     }
-  };
+  }, [currentAccountId]);
 
   // Load on mount
   useEffect(() => {
     loadSubscriptions();
-  }, []);
+  }, [loadSubscriptions]);
 
   // Reload when screen comes into focus
   useFocusEffect(
     useCallback(() => {
       loadSubscriptions();
-    }, [currentAccountId])
+    }, [loadSubscriptions])
   );
 
   const handleRefresh = () => {

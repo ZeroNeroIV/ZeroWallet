@@ -9,101 +9,50 @@
  *   - Update nextOccurrence date after processing
  */
 
-import { RecurringExpenseRepository } from '../../database/repositories/RecurringExpenseRepository';
-import { TransactionRepository } from '../../database/repositories/TransactionRepository';
-import { AccountRepository } from '../../database/repositories/AccountRepository';
-import { VaultType } from '../../domain/vault/VaultType';
-import { useAccountStore } from '../../store/accountStore';
 import type { RecurringFrequency } from '../../types/models';
 
-/**
- * Purpose: Calculate next occurrence date based on frequency and interval
- * 
- * Inputs:
- *   - frequency (RecurringFrequency): daily, weekly, monthly, or yearly
- *   - interval (number): Every X days/weeks/months/years
- *   - fromDate (Date): Starting date for calculation
- * 
- * Outputs:
- *   - Returns (number): Unix timestamp of next occurrence
- * 
- * Side effects: None
- */
 export function calculateNextOccurrence(
   frequency: RecurringFrequency,
   interval: number,
   fromDate: Date = new Date()
 ): number {
-  const nextDate = new Date(fromDate);
+  const safeInterval = Math.max(1, Math.floor(interval) || 1);
+  const nextDate = new Date(fromDate.getTime());
 
   switch (frequency) {
     case 'daily':
-      nextDate.setDate(nextDate.getDate() + interval);
+      nextDate.setDate(nextDate.getDate() + safeInterval);
       break;
     case 'weekly':
-      nextDate.setDate(nextDate.getDate() + interval * 7);
+      nextDate.setDate(nextDate.getDate() + safeInterval * 7);
       break;
-    case 'monthly':
-      nextDate.setMonth(nextDate.getMonth() + interval);
+    case 'monthly': {
+      const targetDay = nextDate.getDate();
+      nextDate.setDate(1);
+      nextDate.setMonth(nextDate.getMonth() + safeInterval);
+      const daysInTargetMonth = new Date(
+        nextDate.getFullYear(),
+        nextDate.getMonth() + 1,
+        0
+      ).getDate();
+      nextDate.setDate(Math.min(targetDay, daysInTargetMonth));
       break;
-    case 'yearly':
-      nextDate.setFullYear(nextDate.getFullYear() + interval);
+    }
+    case 'yearly': {
+      const targetDay = nextDate.getDate();
+      nextDate.setDate(1);
+      nextDate.setFullYear(nextDate.getFullYear() + safeInterval);
+      const daysInTargetMonth = new Date(
+        nextDate.getFullYear(),
+        nextDate.getMonth() + 1,
+        0
+      ).getDate();
+      nextDate.setDate(Math.min(targetDay, daysInTargetMonth));
       break;
+    }
   }
 
   return nextDate.getTime();
-}
-
-/**
- * Purpose: Calculate how many occurrences have been missed
- * 
- * Inputs:
- *   - nextOccurrence (number): Unix timestamp of next scheduled occurrence
- *   - frequency (RecurringFrequency): Frequency type
- *   - interval (number): Interval between occurrences
- *   - currentDate (Date): Current date
- * 
- * Outputs:
- *   - Returns (number): Number of occurrences missed (0 if not due yet)
- * 
- * Side effects: None
- */
-function calculateMissedOccurrences(
-  nextOccurrence: number, 
-  frequency: RecurringFrequency,
-  interval: number,
-  currentDate: Date = new Date()
-): number {
-  const occurrenceDate = new Date(nextOccurrence);
-  
-  if (currentDate < occurrenceDate) {
-    return 0;
-  }
-  
-  const msPerDay = 24 * 60 * 60 * 1000;
-  const daysDiff = Math.floor((currentDate.getTime() - occurrenceDate.getTime()) / msPerDay);
-  
-  let occurrences = 0;
-  
-  switch (frequency) {
-    case 'daily':
-      occurrences = Math.floor(daysDiff / interval) + 1;
-      break;
-    case 'weekly':
-      occurrences = Math.floor(daysDiff / (interval * 7)) + 1;
-      break;
-    case 'monthly':
-      const monthsDiff = (currentDate.getFullYear() - occurrenceDate.getFullYear()) * 12 
-        + (currentDate.getMonth() - occurrenceDate.getMonth());
-      occurrences = Math.floor(monthsDiff / interval) + 1;
-      break;
-    case 'yearly':
-      const yearsDiff = currentDate.getFullYear() - occurrenceDate.getFullYear();
-      occurrences = Math.floor(yearsDiff / interval) + 1;
-      break;
-  }
-  
-  return Math.max(0, occurrences);
 }
 
 /**

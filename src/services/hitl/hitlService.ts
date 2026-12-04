@@ -19,9 +19,7 @@ import { WalletRepository } from '../../database/repositories/WalletRepository';
 import { CategoryRepository } from '../../database/repositories/CategoryRepository';
 import { SubscriptionRepository } from '../../database/repositories/SubscriptionRepository';
 import { RecurringExpenseRepository } from '../../database/repositories/RecurringExpenseRepository';
-import { VaultType } from '../../domain/vault/VaultType';
 import { useSettingsStore } from '../../store/settingsStore';
-import { useAccountStore } from '../../store/accountStore';
 import { useAuthStore } from '../../store/authStore';
 import { useHitlStore } from '../../store/hitlStore';
 import { ordinalDay } from '../../utils/wallets';
@@ -29,6 +27,14 @@ import { advanceOneMonth, getNextPayDate } from '../backgroundTasks/autoSalaryTa
 import { calculateNextBillingDate } from '../backgroundTasks/subscriptionTask';
 import { calculateNextOccurrence } from '../backgroundTasks/recurringExpenseTask';
 import type { HitlApprovalItem, DelayUnit } from '../../types/hitl';
+import type { VaultType } from '../../types/models';
+
+function resolveVaultType(walletId?: string): VaultType {
+  if (walletId === 'main' || walletId === 'savings' || walletId === 'held') {
+    return walletId;
+  }
+  return 'main';
+}
 
 /**
  * Purpose: Calculate exact future timestamp given a numeric amount and unit
@@ -287,7 +293,6 @@ export async function checkAndPromptHitlTasks(accountId: string): Promise<number
  */
 export async function acceptHitlItem(item: HitlApprovalItem): Promise<void> {
   const transactionRepo = new TransactionRepository();
-  const accountStore = useAccountStore.getState();
 
   try {
     if (item.type === 'salary') {
@@ -302,17 +307,13 @@ export async function acceptHitlItem(item: HitlApprovalItem): Promise<void> {
         type: 'income',
         amount: item.amount,
         categoryId: item.categoryId || settingsStore.salarySettings.categoryId,
-        vaultType: item.vaultType as any,
+        walletId: item.vaultType || 'main',
+        vaultType: resolveVaultType(item.vaultType),
         description: `Monthly Salary - ${monthName} (Auto)`,
         date: item.dueDate,
+        isRecurring: true,
         currency: item.currency,
       });
-
-      const currentBalance = accountStore.balances[item.accountId];
-      if (currentBalance) {
-        const vt = VaultType.parse(item.vaultType);
-        accountStore.updateBalance(item.accountId, vt.adjustBalance(currentBalance, item.amount));
-      }
 
       const payDay = settingsStore.salarySettings.payDay ?? 1;
       const payTime = settingsStore.salarySettings.payTime || '09:00';
@@ -334,23 +335,22 @@ export async function acceptHitlItem(item: HitlApprovalItem): Promise<void> {
         type: 'expense',
         amount: item.amount,
         categoryId: item.categoryId || '',
-        vaultType: item.vaultType as any,
+        walletId: item.vaultType || 'main',
+        vaultType: resolveVaultType(item.vaultType),
         description: `${item.name} - ${monthName} (Auto)`,
         date: item.dueDate,
+        isRecurring: true,
         currency: item.currency,
         subscriptionId: item.entityId,
       });
 
-      const currentBalance = accountStore.balances[item.accountId];
-      if (currentBalance) {
-        const vt = VaultType.parse(item.vaultType);
-        accountStore.updateBalance(item.accountId, vt.adjustBalance(currentBalance, -item.amount));
-      }
-
       const newNext = calculateNextBillingDate(item.originalItem.billingDay, new Date(item.dueDate));
+      const endDate = item.originalItem?.endDate;
+      const isPastEnd = endDate != null && newNext > endDate;
       await subscriptionRepo.update(item.entityId, {
         lastProcessed: Date.now(),
         nextProcessing: newNext,
+        ...(isPastEnd ? { isActive: false } : {}),
       });
     } else if (item.type === 'recurring_expense') {
       const recurringRepo = new RecurringExpenseRepository();
@@ -365,27 +365,26 @@ export async function acceptHitlItem(item: HitlApprovalItem): Promise<void> {
         type: 'expense',
         amount: item.amount,
         categoryId: item.categoryId || '',
-        vaultType: item.vaultType as any,
+        walletId: item.vaultType || 'main',
+        vaultType: resolveVaultType(item.vaultType),
         description: `${item.name} - ${dateStr} (Auto)`,
         date: item.dueDate,
+        isRecurring: true,
         currency: item.currency,
         recurringExpenseId: item.entityId,
       });
-
-      const currentBalance = accountStore.balances[item.accountId];
-      if (currentBalance) {
-        const vt = VaultType.parse(item.vaultType);
-        accountStore.updateBalance(item.accountId, vt.adjustBalance(currentBalance, -item.amount));
-      }
 
       const newNext = calculateNextOccurrence(
         item.originalItem.frequency,
         item.originalItem.interval,
         new Date(item.dueDate)
       );
+      const endDate = item.originalItem?.endDate;
+      const isPastEnd = endDate != null && newNext > endDate;
       await recurringRepo.update(item.entityId, {
         lastProcessed: Date.now(),
         nextOccurrence: newNext,
+        ...(isPastEnd ? { isActive: false } : {}),
       });
     }
 
@@ -414,8 +413,11 @@ export async function cancelHitlItem(item: HitlApprovalItem): Promise<void> {
     } else if (item.type === 'subscription') {
       const subscriptionRepo = new SubscriptionRepository();
       const newNext = calculateNextBillingDate(item.originalItem.billingDay, new Date(item.dueDate));
+      const endDate = item.originalItem?.endDate;
+      const isPastEnd = endDate != null && newNext > endDate;
       await subscriptionRepo.update(item.entityId, {
         nextProcessing: newNext,
+        ...(isPastEnd ? { isActive: false } : {}),
       });
     } else if (item.type === 'recurring_expense') {
       const recurringRepo = new RecurringExpenseRepository();
@@ -424,8 +426,11 @@ export async function cancelHitlItem(item: HitlApprovalItem): Promise<void> {
         item.originalItem.interval,
         new Date(item.dueDate)
       );
+      const endDate = item.originalItem?.endDate;
+      const isPastEnd = endDate != null && newNext > endDate;
       await recurringRepo.update(item.entityId, {
         nextOccurrence: newNext,
+        ...(isPastEnd ? { isActive: false } : {}),
       });
     }
 
@@ -445,6 +450,9 @@ export async function delayHitlItem(
   value: number,
   unit: DelayUnit
 ): Promise<void> {
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new Error('Delay duration must be greater than zero');
+  }
   const newTargetDate = calculateDelayTimestamp(value, unit, new Date());
 
   try {

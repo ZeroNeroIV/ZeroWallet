@@ -15,6 +15,11 @@
 import notifee, { TimestampTrigger, TriggerType, RepeatFrequency } from '@notifee/react-native';
 import { useSettingsStore } from '../../store/settingsStore';
 import { CHANNEL_IDS, checkNotificationPermission } from './notificationService';
+import { formatCurrency } from '../../utils/currencyFormatter';
+import { AccountRepository } from '../../database/repositories/AccountRepository';
+import { SubscriptionRepository } from '../../database/repositories/SubscriptionRepository';
+import { RecurringExpenseRepository } from '../../database/repositories/RecurringExpenseRepository';
+import { getNextPayDate, advanceOneMonth } from '../backgroundTasks/autoSalaryTask';
 
 // ============================================
 // Nudge Messages Pool
@@ -37,16 +42,6 @@ const NUDGE_MESSAGES = [
 // Get Random Nudge Message
 // ============================================
 
-/**
- * Purpose: Select a random motivational nudge message
- * 
- * Inputs: None
- * 
- * Outputs:
- *   - Returns (string): Random nudge message
- * 
- * Side effects: None
- */
 function getRandomNudgeMessage(): string {
   const randomIndex = Math.floor(Math.random() * NUDGE_MESSAGES.length);
   return NUDGE_MESSAGES[randomIndex];
@@ -56,18 +51,6 @@ function getRandomNudgeMessage(): string {
 // Schedule Daily Nudge
 // ============================================
 
-/**
- * Purpose: Schedule a daily notification at configured time
- * 
- * Inputs: None
- * 
- * Outputs:
- *   - Returns (Promise<void>): Completes when nudge is scheduled
- * 
- * Side effects:
- *   - Creates daily repeating notification trigger
- *   - Uses time from settings store
- */
 export async function scheduleDailyNudge(): Promise<void> {
   try {
     const hasPermission = await checkNotificationPermission();
@@ -86,8 +69,10 @@ export async function scheduleDailyNudge(): Promise<void> {
       return;
     }
 
-    // Parse nudge time (format: "HH:MM")
-    const [hours, minutes] = notificationSettings.nudgeTime.split(':').map(Number);
+    // Parse nudge time (format: "HH:MM") with fallback to 20:00
+    const [rawH, rawM] = (notificationSettings.nudgeTime || '20:00').split(':').map(Number);
+    const hours = Number.isFinite(rawH) && rawH >= 0 && rawH <= 23 ? rawH : 20;
+    const minutes = Number.isFinite(rawM) && rawM >= 0 && rawM <= 59 ? rawM : 0;
 
     // Create trigger for daily notification
     const now = new Date();
@@ -281,7 +266,8 @@ export async function scheduleSubscriptionReminder(
   subscriptionId: string,
   name: string,
   amount: number,
-  daysUntil: number
+  daysUntil: number,
+  currency: string = 'USD',
 ): Promise<void> {
   try {
     const hasPermission = await checkNotificationPermission();
@@ -295,26 +281,28 @@ export async function scheduleSubscriptionReminder(
       return;
     }
 
-    // Calculate trigger time
+    // Calculate trigger time and clamp past timestamps to 60 seconds in the future
     const triggerDate = new Date();
     triggerDate.setDate(triggerDate.getDate() + daysUntil);
-    triggerDate.setHours(9, 0, 0, 0); // 9 AM reminder
+    triggerDate.setHours(9, 0, 0, 0);
+    const triggerTimestamp = Math.max(triggerDate.getTime(), Date.now() + 60_000);
 
     const trigger: TimestampTrigger = {
       type: TriggerType.TIMESTAMP,
-      timestamp: triggerDate.getTime(),
+      timestamp: triggerTimestamp,
       alarmManager: {
         allowWhileIdle: true,
       },
     };
 
     const dayText = daysUntil <= 0 ? 'today' : daysUntil === 1 ? 'tomorrow' : `in ${daysUntil} days`;
+    const formattedAmount = formatCurrency(amount, currency);
 
     await notifee.createTriggerNotification(
       {
         id: `subscription-reminder-${subscriptionId}`,
         title: '📅 Upcoming Subscription',
-        body: `${name} ($${amount.toFixed(3)}) will be charged ${dayText}`,
+        body: `${name} (${formattedAmount}) will be charged ${dayText}`,
         android: {
           channelId: CHANNEL_IDS.REMINDERS,
           color: '#118AB2',
@@ -341,26 +329,12 @@ export async function scheduleSubscriptionReminder(
 // Schedule Recurring Expense Reminder
 // ============================================
 
-/**
- * Purpose: Schedule reminder for upcoming recurring expense
- * 
- * Inputs:
- *   - recurringId (string): ID of recurring expense
- *   - name (string): Expense name
- *   - amount (number): Amount to be deducted
- *   - daysUntil (number): Days until charge
- * 
- * Outputs:
- *   - Returns (Promise<void>): Completes when reminder is scheduled
- * 
- * Side effects:
- *   - Creates notification trigger for future date
- */
 export async function scheduleRecurringReminder(
   recurringId: string,
   name: string,
   amount: number,
-  daysUntil: number
+  daysUntil: number,
+  currency: string = 'USD',
 ): Promise<void> {
   try {
     const hasPermission = await checkNotificationPermission();
@@ -374,26 +348,28 @@ export async function scheduleRecurringReminder(
       return;
     }
 
-    // Calculate trigger time
+    // Calculate trigger time and clamp past timestamps to 60 seconds in the future
     const triggerDate = new Date();
     triggerDate.setDate(triggerDate.getDate() + daysUntil);
-    triggerDate.setHours(9, 0, 0, 0); // 9 AM reminder
+    triggerDate.setHours(9, 0, 0, 0);
+    const triggerTimestamp = Math.max(triggerDate.getTime(), Date.now() + 60_000);
 
     const trigger: TimestampTrigger = {
       type: TriggerType.TIMESTAMP,
-      timestamp: triggerDate.getTime(),
+      timestamp: triggerTimestamp,
       alarmManager: {
         allowWhileIdle: true,
       },
     };
 
     const dayText = daysUntil <= 0 ? 'today' : daysUntil === 1 ? 'tomorrow' : `in ${daysUntil} days`;
+    const formattedAmount = formatCurrency(amount, currency);
 
     await notifee.createTriggerNotification(
       {
         id: `recurring-reminder-${recurringId}`,
         title: '⏰ Upcoming Recurring Expense',
-        body: `${name} ($${amount.toFixed(3)}) will be charged ${dayText}`,
+        body: `${name} (${formattedAmount}) will be charged ${dayText}`,
         android: {
           channelId: CHANNEL_IDS.REMINDERS,
           color: '#FF8B94',
@@ -420,17 +396,6 @@ export async function scheduleRecurringReminder(
 // Salary Day Reminder
 // ============================================
 
-/**
- * Purpose: Schedule a reminder on salary day morning (9 AM on payday)
- *
- * Inputs: None (reads salary + nudge settings from store)
- *
- * Outputs:
- *   - Returns (Promise<void>): Completes when reminder is scheduled
- *
- * Side effects:
- *   - Creates a one-time notification trigger on the next payday
- */
 export async function scheduleSalaryReminder(): Promise<void> {
   try {
     const hasPermission = await checkNotificationPermission();
@@ -451,7 +416,6 @@ export async function scheduleSalaryReminder(): Promise<void> {
 
     // If this payday's arrival time passed, aim at the following month.
     if (triggerDate.getTime() <= Date.now()) {
-      const { getNextPayDate, advanceOneMonth } = await import('../backgroundTasks/autoSalaryTask');
       const upcoming = getNextPayDate(new Date(), payDay, payTime);
       let guard = 0;
       while (upcoming.getTime() <= Date.now() && guard < 24) {
@@ -504,19 +468,6 @@ export async function cancelSalaryReminder(): Promise<void> {
 // Due-Date Reminders (subscriptions + recurring)
 // ============================================
 
-/**
- * Purpose: Scan active subscriptions and recurring expenses and schedule
- * reminders for anything billing within the configured days-before window
- *
- * Inputs:
- *   - accountId (string): Account to scan
- *
- * Outputs:
- *   - Returns (Promise<void>): Completes when reminders are scheduled
- *
- * Side effects:
- *   - Creates notification triggers for upcoming charges
- */
 export async function scheduleDueReminders(accountId: string): Promise<void> {
   try {
     const hasPermission = await checkNotificationPermission();
@@ -525,9 +476,10 @@ export async function scheduleDueReminders(accountId: string): Promise<void> {
     const { notificationSettings } = useSettingsStore.getState();
     const now = Date.now();
     const msPerDay = 24 * 60 * 60 * 1000;
+    const account = await new AccountRepository().findById(accountId);
+    const currency = account?.currency || 'USD';
 
     if (notificationSettings.subscriptionRemindersEnabled) {
-      const { SubscriptionRepository } = await import('../../database/repositories/SubscriptionRepository');
       const subs = await new SubscriptionRepository().findActiveByAccount(accountId);
       const daysBefore = Math.max(0, notificationSettings.subscriptionDaysBefore);
       for (const sub of subs) {
@@ -538,15 +490,13 @@ export async function scheduleDueReminders(accountId: string): Promise<void> {
           continue;
         }
         const daysUntil = Math.max(0, Math.ceil((sub.nextProcessing - now) / msPerDay));
-        // daysBefore = 0 means same-day only; N means N days ahead or sooner
         if (daysUntil <= daysBefore) {
-          await scheduleSubscriptionReminder(sub.id, sub.name, sub.amount, daysUntil);
+          await scheduleSubscriptionReminder(sub.id, sub.name, sub.amount, daysUntil, currency);
         }
       }
     }
 
     if (notificationSettings.recurringRemindersEnabled) {
-      const { RecurringExpenseRepository } = await import('../../database/repositories/RecurringExpenseRepository');
       const expenses = await new RecurringExpenseRepository().findActiveByAccount(accountId);
       const daysBefore = Math.max(0, notificationSettings.recurringDaysBefore);
       for (const expense of expenses) {
@@ -558,7 +508,7 @@ export async function scheduleDueReminders(accountId: string): Promise<void> {
         }
         const daysUntil = Math.max(0, Math.ceil((expense.nextOccurrence - now) / msPerDay));
         if (daysUntil <= daysBefore) {
-          await scheduleRecurringReminder(expense.id, expense.name, expense.amount, daysUntil);
+          await scheduleRecurringReminder(expense.id, expense.name, expense.amount, daysUntil, currency);
         }
       }
     }
@@ -567,24 +517,18 @@ export async function scheduleDueReminders(accountId: string): Promise<void> {
   }
 }
 
-/**
- * Purpose: Cancel all due-date reminders so turning a toggle off (or
- * shrinking the window) doesn't leave stale triggers that still fire
- */
 export async function cancelDueReminders(
   accountId: string,
   kind: 'subscription' | 'recurring' | 'all' = 'all',
 ): Promise<void> {
   try {
     if (kind === 'subscription' || kind === 'all') {
-      const { SubscriptionRepository } = await import('../../database/repositories/SubscriptionRepository');
       const subs = await new SubscriptionRepository().findActiveByAccount(accountId);
       for (const sub of subs) {
         await notifee.cancelNotification(`subscription-reminder-${sub.id}`);
       }
     }
     if (kind === 'recurring' || kind === 'all') {
-      const { RecurringExpenseRepository } = await import('../../database/repositories/RecurringExpenseRepository');
       const expenses = await new RecurringExpenseRepository().findActiveByAccount(accountId);
       for (const expense of expenses) {
         await notifee.cancelNotification(`recurring-reminder-${expense.id}`);

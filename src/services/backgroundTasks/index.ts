@@ -14,15 +14,9 @@
  *   - Logs processing results
  */
 
-import { checkAndProcessSubscriptions } from './subscriptionTask';
-import { checkAndProcessRecurringExpenses } from './recurringExpenseTask';
-import { checkAndProcessAutoSalary } from './autoSalaryTask';
 import { checkAndCompleteGoals } from './goalTask';
 import { useSettingsStore } from '../../store/settingsStore';
 import {
-  showSalaryNotification,
-  showSubscriptionNotification,
-  showRecurringExpenseNotification,
   showLowBalanceWarning,
   checkNotificationPermission,
 } from '../notifications/notificationService';
@@ -31,29 +25,17 @@ import { useAuthStore } from '../../store/authStore';
 import { getWalletBalance } from '../../utils/wallets';
 import { WalletRepository } from '../../database/repositories/WalletRepository';
 
-// ============================================
-// Run All Background Tasks
-// ============================================
+let isRunning = false;
 
-/**
- * Purpose: Execute all automated background tasks in sequence
- * 
- * Inputs: None
- * 
- * Outputs:
- *   - Returns (Promise<void>): Completes when all tasks finish
- * 
- * Side effects:
- *   - Processes all due automated transactions
- *   - Sends notifications for each processed item
- *   - Updates vault balances
- */
 export async function runAllBackgroundTasks(accountId: string): Promise<void> {
+  if (isRunning) {
+    return;
+  }
+  isRunning = true;
   console.log('[BackgroundTasks] Starting all background tasks...');
 
   try {
-    // Check notification permission
-    const hasNotificationPermission = await checkNotificationPermission();
+    await checkNotificationPermission();
 
     // 1. Scan and prompt user for any due recurring commitments (HITL approval)
     const { checkAndPromptHitlTasks } = await import('../hitl/hitlService');
@@ -77,26 +59,16 @@ export async function runAllBackgroundTasks(accountId: string): Promise<void> {
     console.log('[BackgroundTasks] All tasks completed successfully');
   } catch (error) {
     console.error('[BackgroundTasks] Error running background tasks:', error);
+  } finally {
+    isRunning = false;
   }
 }
 
-// ============================================
-// Run Missed Tasks (on app launch)
-// ============================================
-
-/**
- * Purpose: Process any missed automated tasks since last app session
- * 
- * Inputs: None
- * 
- * Outputs:
- *   - Returns (Promise<void>): Completes when catch-up is done
- * 
- * Side effects:
- *   - Detects missed salary, subscriptions, and recurring expenses and queues them for HITL approval
- *   - Checks goal completions & low balance warnings
- */
 export async function runMissedTasks(accountId: string): Promise<void> {
+  if (isRunning) {
+    return;
+  }
+  isRunning = true;
   console.log('[BackgroundTasks] Checking for missed tasks...');
 
   try {
@@ -122,6 +94,8 @@ export async function runMissedTasks(accountId: string): Promise<void> {
     console.log('[BackgroundTasks] Missed tasks check completed');
   } catch (error) {
     console.error('[BackgroundTasks] Error checking missed tasks:', error);
+  } finally {
+    isRunning = false;
   }
 }
 

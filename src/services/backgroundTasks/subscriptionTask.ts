@@ -8,60 +8,19 @@
  *   - Update nextProcessing date after processing
  */
 
-import { SubscriptionRepository } from '../../database/repositories/SubscriptionRepository';
-import { TransactionRepository } from '../../database/repositories/TransactionRepository';
-import { AccountRepository } from '../../database/repositories/AccountRepository';
-import { VaultType } from '../../domain/vault/VaultType';
-import { useAccountStore } from '../../store/accountStore';
-
-/**
- * Purpose: Calculate next billing date based on billing day
- * 
- * Inputs:
- *   - billingDay (number): Day of month (1-31)
- *   - fromDate (Date): Starting date for calculation
- * 
- * Outputs:
- *   - Returns (number): Unix timestamp of next billing date
- * 
- * Side effects: None
- */
 export function calculateNextBillingDate(billingDay: number, fromDate: Date = new Date()): number {
-  const nextDate = new Date(fromDate);
+  const safeBillingDay = Math.max(1, Math.min(31, Math.floor(billingDay) || 1));
+  const nextDate = new Date(fromDate.getTime());
+  nextDate.setDate(1);
   nextDate.setMonth(nextDate.getMonth() + 1);
-  nextDate.setDate(billingDay);
-  
-  // Handle edge case: billing day doesn't exist in target month (e.g., Feb 31st)
-  if (nextDate.getDate() !== billingDay) {
-    nextDate.setDate(0); // Go to last day of previous month
-  }
-  
-  return nextDate.getTime();
-}
+  const daysInTargetMonth = new Date(
+    nextDate.getFullYear(),
+    nextDate.getMonth() + 1,
+    0
+  ).getDate();
+  nextDate.setDate(Math.min(safeBillingDay, daysInTargetMonth));
 
-/**
- * Purpose: Calculate how many billing cycles have been missed
- * 
- * Inputs:
- *   - nextProcessing (number): Unix timestamp of next scheduled billing
- *   - currentDate (Date): Current date
- * 
- * Outputs:
- *   - Returns (number): Number of billing cycles missed (0 if not due yet)
- * 
- * Side effects: None
- */
-function calculateMissedBillingCycles(nextProcessing: number, currentDate: Date = new Date()): number {
-  const processingDate = new Date(nextProcessing);
-  
-  if (currentDate < processingDate) {
-    return 0;
-  }
-  
-  const months = (currentDate.getFullYear() - processingDate.getFullYear()) * 12 
-    + (currentDate.getMonth() - processingDate.getMonth()) + 1;
-  
-  return Math.max(0, months);
+  return nextDate.getTime();
 }
 
 /**

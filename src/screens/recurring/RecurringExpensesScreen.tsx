@@ -32,18 +32,25 @@ import type { StackNavigationProp } from '@react-navigation/stack';
 import type { MainStackParamList } from '../../types/navigation';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useAuthStore } from '../../store/authStore';
+import { AccountRepository } from '../../database/repositories/AccountRepository';
 import { RecurringExpenseRepository } from '../../database/repositories/RecurringExpenseRepository';
 import { CategoryRepository } from '../../database/repositories/CategoryRepository';
 import { TransactionRepository } from '../../database/repositories/TransactionRepository';
-import { useAccountStore } from '../../store/accountStore';
-import { useSettingsStore } from '../../store/settingsStore';
-import type { RecurringExpense, Category } from '../../types/models';
+import { calculateNextOccurrence } from '../../services/backgroundTasks/recurringExpenseTask';
+import type { RecurringExpense, Category, VaultType } from '../../types/models';
 import { spacing, borderRadius } from '../../theme/spacing';
 import { typography } from '../../theme/typography';
 import { Button } from '../../components/forms/Button';
 import { format } from 'date-fns';
 import { useThemeColors } from '../../hooks/useThemeColors';
 import { formatCurrency } from '../../constants/currencies';
+
+function resolveVaultType(walletId?: string): VaultType {
+  if (walletId === 'main' || walletId === 'savings' || walletId === 'held') {
+    return walletId;
+  }
+  return 'main';
+}
 
 type RecurringNavigationProp = StackNavigationProp<
   MainStackParamList,
@@ -57,17 +64,15 @@ interface RecurringExpenseWithCategory extends RecurringExpense {
 export default function RecurringExpensesScreen() {
   const navigation = useNavigation<RecurringNavigationProp>();
   const currentAccountId = useAuthStore((state) => state.currentAccountId);
-  const { updateBalance, balances } = useAccountStore();
   const themeColors = useThemeColors();
 
   const [expenses, setExpenses] = useState<RecurringExpenseWithCategory[]>([]);
-  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [accountCurrency, setAccountCurrency] = useState<string>('USD');
 
   const styles = useMemo(() => createStyles(themeColors), [themeColors]);
 
-  const loadExpenses = async () => {
+  const loadExpenses = useCallback(async () => {
     if (!currentAccountId) return;
 
     try {
@@ -75,7 +80,6 @@ export default function RecurringExpensesScreen() {
       const categoryRepo = new CategoryRepository();
 
       try {
-        const { AccountRepository } = await import('../../database/repositories/AccountRepository');
         const acc = await new AccountRepository().findById(currentAccountId);
         if (acc?.currency) {
           setAccountCurrency(acc.currency);
@@ -102,19 +106,18 @@ export default function RecurringExpensesScreen() {
       console.error('[RecurringExpenses] Failed to load expenses:', error);
       Alert.alert('Error', 'Failed to load recurring expenses');
     } finally {
-      setLoading(false);
       setRefreshing(false);
     }
-  };
+  }, [currentAccountId]);
 
   useEffect(() => {
     loadExpenses();
-  }, []);
+  }, [loadExpenses]);
 
   useFocusEffect(
     useCallback(() => {
       loadExpenses();
-    }, [currentAccountId])
+    }, [loadExpenses])
   );
 
   const handleRefresh = () => {
@@ -160,31 +163,20 @@ export default function RecurringExpensesScreen() {
               const recurringRepo = new RecurringExpenseRepository();
               const currency = accountCurrency;
 
-              // Create transaction
+              // Create transaction (syncs wallet & account balances automatically)
               await transactionRepo.create({
                 accountId: expense.accountId,
                 type: 'expense',
                 amount: expense.amount,
                 categoryId: expense.categoryId,
-                vaultType: expense.vaultType,
+                walletId: expense.vaultType || 'main',
+                vaultType: resolveVaultType(expense.vaultType),
                 description: `${expense.name} (Manual)`,
                 date: Date.now(),
+                isRecurring: true,
+                recurringExpenseId: expense.id,
                 currency,
               });
-
-              // Update balance
-              const currentBalance = balances[expense.accountId];
-              if (currentBalance) {
-                const updates: any = {};
-                if (expense.vaultType === 'main') {
-                  updates.mainBalance = currentBalance.mainBalance - expense.amount;
-                } else if (expense.vaultType === 'savings') {
-                  updates.savingsBalance = currentBalance.savingsBalance - expense.amount;
-                } else {
-                  updates.heldBalance = currentBalance.heldBalance - expense.amount;
-                }
-                updateBalance(expense.accountId, updates);
-              }
 
               // Update next occurrence
               const nextOccurrence = calculateNextOccurrence(
@@ -192,9 +184,11 @@ export default function RecurringExpensesScreen() {
                 expense.interval,
                 new Date()
               );
+              const isPastEnd = expense.endDate != null && nextOccurrence > expense.endDate;
               await recurringRepo.update(expense.id, {
                 lastProcessed: Date.now(),
                 nextOccurrence,
+                ...(isPastEnd ? { isActive: false } : {}),
               });
 
               Alert.alert('Success', 'Recurring expense processed');
@@ -232,31 +226,6 @@ export default function RecurringExpensesScreen() {
         },
       ]
     );
-  };
-
-  const calculateNextOccurrence = (
-    frequency: string,
-    interval: number,
-    fromDate: Date
-  ): number => {
-    const nextDate = new Date(fromDate);
-
-    switch (frequency) {
-      case 'daily':
-        nextDate.setDate(nextDate.getDate() + interval);
-        break;
-      case 'weekly':
-        nextDate.setDate(nextDate.getDate() + interval * 7);
-        break;
-      case 'monthly':
-        nextDate.setMonth(nextDate.getMonth() + interval);
-        break;
-      case 'yearly':
-        nextDate.setFullYear(nextDate.getFullYear() + interval);
-        break;
-    }
-
-    return nextDate.getTime();
   };
 
   const getFrequencyText = (frequency: string, interval: number): string => {
@@ -350,7 +319,6 @@ export default function RecurringExpensesScreen() {
         keyExtractor={(item) => item.id}
         renderItem={renderExpenseItem}
         contentContainerStyle={styles.listContent}
-        estimatedItemSize={92}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />
         }

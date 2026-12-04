@@ -13,11 +13,7 @@
  *   - User opens app on June 5 → process Mar/Apr/May/Jun salaries (4 paydays)
  */
 
-import { TransactionRepository } from '../../database/repositories/TransactionRepository';
-import { AccountRepository } from '../../database/repositories/AccountRepository';
-import { VaultType } from '../../domain/vault/VaultType';
 import { useSettingsStore } from '../../store/settingsStore';
-import { useAccountStore } from '../../store/accountStore';
 import { useAuthStore } from '../../store/authStore';
 
 /**
@@ -135,16 +131,6 @@ export function getNextPayDate(
   );
 }
 
-function getNextFirstOfMonth(fromDate: Date = new Date()): number {
-  const nextMonth = new Date(
-    fromDate.getFullYear(),
-    fromDate.getMonth() + 1,
-    1,
-    9, 0, 0, 0 // Start of day 9:00 AM default
-  );
-  return nextMonth.getTime();
-}
-
 /**
  * Purpose: Advance a payday by one month, keeping the same pay day and time
  * (clamped to shorter months, e.g. 31st → Feb 28th)
@@ -180,146 +166,6 @@ export async function checkAndProcessAutoSalary(): Promise<{ processed: boolean;
     await checkAndPromptHitlTasks(authStore.currentAccountId);
   }
   return { processed: false, count: 0, totalAmount: 0 };
-}
-
-async function processAutoSalary(): Promise<{ processed: boolean; count: number; totalAmount: number }> {
-  console.log('[AutoSalaryTask] Checking for auto-salary on app open...');
-
-  const settingsStore = useSettingsStore.getState();
-  const accountStore = useAccountStore.getState();
-  const authStore = useAuthStore.getState();
-
-  const { salarySettings } = settingsStore;
-  const { currentAccountId } = authStore;
-
-  // Validation checks
-  if (!salarySettings.isEnabled) {
-    console.log('[AutoSalaryTask] Auto-salary is disabled');
-    return { processed: false, count: 0, totalAmount: 0 };
-  }
-
-  if (!salarySettings.amount || salarySettings.amount <= 0) {
-    console.log('[AutoSalaryTask] Salary amount not configured');
-    return { processed: false, count: 0, totalAmount: 0 };
-  }
-
-  if (!salarySettings.categoryId) {
-    console.log('[AutoSalaryTask] Salary category not configured');
-    return { processed: false, count: 0, totalAmount: 0 };
-  }
-
-  if (!currentAccountId) {
-    console.log('[AutoSalaryTask] No active account');
-    return { processed: false, count: 0, totalAmount: 0 };
-  }
-
-  // Guard against a target wallet that no longer exists (deleted):
-  // fall back to the main wallet so salary is never lost
-  try {
-    const { WalletRepository } = await import('../../database/repositories/WalletRepository');
-    const target = await new WalletRepository().findById(salarySettings.targetVault, currentAccountId);
-    if (!target) {
-      console.warn('[AutoSalaryTask] Target wallet missing, falling back to main');
-      settingsStore.updateSalarySettings({ targetVault: 'main' });
-      salarySettings.targetVault = 'main';
-    }
-  } catch (error) {
-    console.error('[AutoSalaryTask] Wallet check failed:', error);
-    return { processed: false, count: 0, totalAmount: 0 };
-  }
-
-  // Get next payment date (migrate legacy 1st-of-month schedules to payday)
-  const payDay = salarySettings.payDay ?? 1;
-  const payTime = salarySettings.payTime || '09:00';
-  const nextPaymentDate = salarySettings.nextProcessing || getNextPayDate(new Date(), payDay, payTime).getTime();
-  const now = new Date();
-
-  // Collect every payday on or before now (catches up missed months, does not trigger before estimated time)
-  const dueDates: Date[] = [];
-  let cursor = new Date(nextPaymentDate);
-  let guard = 0;
-  while (cursor <= now && guard < 120) {
-    dueDates.push(new Date(cursor));
-    cursor = advanceOneMonth(cursor, payDay, payTime);
-    guard += 1;
-  }
-
-  if (dueDates.length === 0) {
-    console.log('[AutoSalaryTask] No salary due yet. Next payment:', new Date(nextPaymentDate).toString());
-    return { processed: false, count: 0, totalAmount: 0 };
-  }
-
-  console.log(`[AutoSalaryTask] Processing ${dueDates.length} month(s) of salary...`);
-
-  try {
-    const transactionRepo = new TransactionRepository();
-    const accountRepo = new AccountRepository();
-
-    // Get account currency
-    const account = await accountRepo.findById(currentAccountId);
-    const accountCurrency = account?.currency || 'USD';
-
-    let totalAmountAdded = 0;
-    let createdCount = 0;
-
-    // Process each due payday
-    for (const payDate of dueDates) {
-      const monthName = payDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
-
-      // Idempotency: never pay the same month twice (concurrent runs, restored
-      // backups, or a reset schedule would otherwise duplicate the salary)
-      const alreadyPaid = await transactionRepo.existsAutoSalaryForMonth(
-        currentAccountId,
-        payDate,
-      );
-      if (alreadyPaid) {
-        console.log(`[AutoSalaryTask] Salary for ${monthName} already recorded, skipping`);
-        continue;
-      }
-
-      console.log(`[AutoSalaryTask] Adding salary for ${monthName}...`);
-
-      // Create income transaction dated on the payday with exact pay time
-      await transactionRepo.create({
-        accountId: currentAccountId,
-        type: 'income',
-        amount: salarySettings.amount,
-        categoryId: salarySettings.categoryId,
-        vaultType: salarySettings.targetVault,
-        description: `Monthly Salary - ${monthName} (Auto)`,
-        date: payDate.getTime(),
-        currency: accountCurrency,
-      });
-
-      totalAmountAdded += salarySettings.amount;
-      createdCount += 1;
-    }
-
-    if (createdCount > 0) {
-      const currentBalance = accountStore.balances[currentAccountId];
-      if (currentBalance) {
-        const vt = VaultType.parse(salarySettings.targetVault);
-        accountStore.updateBalance(currentAccountId, vt.adjustBalance(currentBalance, totalAmountAdded));
-      }
-    }
-
-    // Next payment is the payday after the last one processed
-    const newNextPayment = advanceOneMonth(dueDates[dueDates.length - 1], payDay, payTime).getTime();
-
-    // Update settings
-    settingsStore.updateSalarySettings({
-      lastProcessed: Date.now(),
-      nextProcessing: newNextPayment,
-    });
-
-    console.log(`[AutoSalaryTask] Processed ${createdCount}/${dueDates.length} month(s), total: ${totalAmountAdded}`);
-    console.log(`[AutoSalaryTask] Next payment scheduled: ${new Date(newNextPayment).toString()}`);
-
-    return { processed: createdCount > 0, count: createdCount, totalAmount: totalAmountAdded };
-  } catch (error) {
-    console.error('[AutoSalaryTask] Failed to process salary:', error);
-    return { processed: false, count: 0, totalAmount: 0 };
-  }
 }
 
 /**

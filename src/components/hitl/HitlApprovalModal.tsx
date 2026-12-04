@@ -18,6 +18,7 @@ import {
   TextInput,
   ActivityIndicator,
   ScrollView,
+  Alert,
 } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useHitlStore } from '../../store/hitlStore';
@@ -68,8 +69,9 @@ export const HitlApprovalModal: React.FC = () => {
     heavyHaptic();
     try {
       await acceptHitlItem(currentItem);
-    } catch (err) {
+    } catch (err: any) {
       console.error('[HitlModal] Accept failed:', err);
+      Alert.alert('Approval Failed', err?.message || 'Could not record this transaction.');
     } finally {
       setIsProcessing(false);
       setIsDelaying(false);
@@ -82,8 +84,9 @@ export const HitlApprovalModal: React.FC = () => {
     lightHaptic();
     try {
       await cancelHitlItem(currentItem);
-    } catch (err) {
+    } catch (err: any) {
       console.error('[HitlModal] Cancel failed:', err);
+      Alert.alert('Skip Failed', err?.message || 'Could not skip this occurrence.');
     } finally {
       setIsProcessing(false);
       setIsDelaying(false);
@@ -99,8 +102,9 @@ export const HitlApprovalModal: React.FC = () => {
     mediumHaptic();
     try {
       await delayHitlItem(currentItem, num, delayUnit);
-    } catch (err) {
+    } catch (err: any) {
       console.error('[HitlModal] Delay failed:', err);
+      Alert.alert('Postpone Failed', err?.message || 'Could not postpone this item.');
     } finally {
       setIsProcessing(false);
       setIsDelaying(false);

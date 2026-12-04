@@ -23,7 +23,7 @@ import type { Goal } from '../../types/models';
  * Side effects: None
  */
 function isGoalReached(goal: Goal): boolean {
-  if (goal.targetAmount === null) return false;
+  if (goal.targetAmount === null || goal.targetAmount <= 0) return false;
   return goal.currentAmount >= goal.targetAmount && !goal.isCompleted;
 }
 
@@ -99,7 +99,7 @@ export async function checkAndCompleteGoals(accountId: string): Promise<{
  * Side effects: None
  */
 export function getGoalProgress(currentAmount: number, targetAmount: number): number {
-  if (targetAmount === 0) return 0;
+  if (targetAmount <= 0) return 0;
   return Math.min(100, Math.round((currentAmount / targetAmount) * 100));
 }
 
