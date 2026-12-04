@@ -71,7 +71,7 @@ export function TransactionSkeleton() {
         <SkeletonLoader width={48} height={48} borderRadius={24} />
         <View style={styles.transactionDetails}>
           <SkeletonLoader width="60%" height={18} />
-          <View style={{ marginTop: spacing.xs }} />
+          <View style={styles.spacerXs} />
           <SkeletonLoader width="40%" height={14} />
         </View>
         <SkeletonLoader width={80} height={20} />
@@ -93,9 +93,9 @@ export function DashboardCardSkeleton({ height = 120 }: { height?: number }) {
     >
       <View style={styles.cardContent}>
         <SkeletonLoader width="50%" height={18} />
-        <View style={{ marginTop: spacing.md }} />
+        <View style={styles.spacerMd} />
         <SkeletonLoader width="80%" height={32} />
-        <View style={{ marginTop: spacing.sm }} />
+        <View style={styles.spacerSm} />
         <SkeletonLoader width="60%" height={14} />
       </View>
     </MotiView>
@@ -115,9 +115,9 @@ export function BalanceCardSkeleton() {
     >
       <View style={styles.balanceContent}>
         <SkeletonLoader width="40%" height={16} />
-        <View style={{ marginTop: spacing.md }} />
+        <View style={styles.spacerMd} />
         <SkeletonLoader width="70%" height={48} />
-        <View style={{ marginTop: spacing.sm }} />
+        <View style={styles.spacerSm} />
         <SkeletonLoader width="30%" height={18} />
       </View>
     </MotiView>
@@ -175,7 +175,7 @@ export function SubscriptionSkeleton() {
       <View style={styles.subscriptionRow}>
         <View style={styles.subscriptionInfo}>
           <SkeletonLoader width="60%" height={18} />
-          <View style={{ marginTop: spacing.xs }} />
+          <View style={styles.spacerXs} />
           <SkeletonLoader width="40%" height={14} />
         </View>
         <SkeletonLoader width={60} height={32} borderRadius={16} />
@@ -254,5 +254,14 @@ const styles = StyleSheet.create({
   },
   subscriptionInfo: {
     flex: 1,
+  },
+  spacerXs: {
+    marginTop: spacing.xs,
+  },
+  spacerSm: {
+    marginTop: spacing.sm,
+  },
+  spacerMd: {
+    marginTop: spacing.md,
   },
 });

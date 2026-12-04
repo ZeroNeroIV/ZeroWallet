@@ -64,14 +64,10 @@ export const CalculatorModal: React.FC<CalculatorModalProps> = ({
 
   // Update result whenever expression changes
   useEffect(() => {
+    setError('');
     if (expression) {
       const evaluated = evaluateExpression(expression);
       setResult(evaluated);
-
-      // Clear error when user continues typing
-      if (error) {
-        setError('');
-      }
     } else {
       setResult(null);
     }
@@ -173,28 +169,44 @@ export const CalculatorModal: React.FC<CalculatorModalProps> = ({
 
   const getButtonStyle = (button: CalculatorButton) => {
     if (button.type === 'operator') {
-      return [styles.button, styles.operatorButton];
+      return [
+        styles.button,
+        styles.operatorButton,
+        { backgroundColor: `${themeColors.primary}20`, borderColor: themeColors.border },
+      ];
     }
     if (button.type === 'function') {
       if (button.value === 'equals') {
-        return [styles.button, styles.equalsButton, { flex: 2 }];
+        return [
+          styles.button,
+          styles.equalsButton,
+          styles.equalsButtonFlex,
+          { backgroundColor: themeColors.primary },
+        ];
       }
-      return [styles.button, styles.functionButton];
+      return [
+        styles.button,
+        styles.functionButton,
+        { backgroundColor: themeColors.surfaceElevated, borderColor: themeColors.border },
+      ];
     }
-    return styles.button;
+    return [
+      styles.button,
+      { backgroundColor: themeColors.background, borderColor: themeColors.border },
+    ];
   };
 
   const getButtonTextStyle = (button: CalculatorButton) => {
     if (button.type === 'operator') {
-      return [styles.buttonText, styles.operatorButtonText];
+      return [styles.buttonText, styles.operatorButtonText, { color: themeColors.primary }];
     }
     if (button.type === 'function') {
       if (button.value === 'equals') {
-        return [styles.buttonText, styles.equalsButtonText];
+        return [styles.buttonText, styles.equalsButtonText, { color: themeColors.onPrimary }];
       }
-      return [styles.buttonText, styles.functionButtonText];
+      return [styles.buttonText, styles.functionButtonText, { color: themeColors.primary }];
     }
-    return styles.buttonText;
+    return [styles.buttonText, { color: themeColors.text }];
   };
 
   return (
@@ -266,7 +278,7 @@ export const CalculatorModal: React.FC<CalculatorModalProps> = ({
                         size={24}
                         color={
                           button.type === 'function'
-                            ? colors.primary.main
+                            ? themeColors.primary
                             : themeColors.text
                         }
                       />
@@ -387,6 +399,9 @@ const styles = StyleSheet.create({
   },
   equalsButton: {
     backgroundColor: colors.primary.main,
+  },
+  equalsButtonFlex: {
+    flex: 2,
   },
   buttonText: {
     ...typography.h3,

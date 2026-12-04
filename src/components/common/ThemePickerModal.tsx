@@ -15,7 +15,7 @@
  *   - Calls onSelect callback with selected theme
  */
 
-import React, { useMemo } from 'react';
+import React, { useMemo, useRef, useEffect } from 'react';
 import {
   Modal,
   View,
@@ -75,11 +75,23 @@ export const ThemePickerModal: React.FC<ThemePickerModalProps> = ({
 }) => {
   const themeColors = useThemeColors();
   const styles = useMemo(() => createStyles(themeColors), [themeColors]);
+  const closeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimeoutRef.current) {
+        clearTimeout(closeTimeoutRef.current);
+      }
+    };
+  }, []);
 
   const handleSelect = (theme: ThemeMode) => {
     mediumHaptic();
     onSelect(theme);
-    setTimeout(onClose, 200);
+    if (closeTimeoutRef.current) {
+      clearTimeout(closeTimeoutRef.current);
+    }
+    closeTimeoutRef.current = setTimeout(onClose, 200);
   };
 
   const handleBackdropPress = () => {

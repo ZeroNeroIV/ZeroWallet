@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import {
     Modal,
     View,
@@ -16,8 +16,10 @@ import {
     GestureHandlerRootView,
     State,
     type PinchGestureHandlerGestureEvent,
+    type PinchGestureHandlerStateChangeEvent,
     type PanGestureHandlerGestureEvent,
-    type TapGestureHandlerGestureEvent,
+    type PanGestureHandlerStateChangeEvent,
+    type TapGestureHandlerStateChangeEvent,
 } from 'react-native-gesture-handler';
 import Animated, {
     useAnimatedStyle,
@@ -29,8 +31,12 @@ import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityI
 import Share from 'react-native-share';
 import RNFS from 'react-native-fs';
 import { spacing } from '../../theme/spacing';
+import { toImageUri } from '../../utils/imageStorage';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
+const AnimatedView = Animated.View as unknown as React.ComponentType<any>;
+const isRemoteOrContentUri = (uri: string): boolean =>
+    /^(https?:\/\/|content:\/\/|data:)/i.test(uri);
 
 interface ImageViewerProps {
     visible: boolean;
@@ -49,7 +55,10 @@ export const ImageViewer: React.FC<ImageViewerProps> = ({
     imageUri,
     highQualityUri,
 }) => {
-    const images = imagesProp?.length ? imagesProp : imageUri ? [imageUri] : [];
+    const images = useMemo(
+        () => (imagesProp?.length ? imagesProp : imageUri ? [imageUri] : []),
+        [imagesProp, imageUri]
+    );
 
     const [index, setIndex] = useState(initialIndex);
     const [resolvedUri, setResolvedUri] = useState('');
@@ -65,34 +74,60 @@ export const ImageViewer: React.FC<ImageViewerProps> = ({
     const panRef = useRef(null);
     const doubleTapRef = useRef(null);
 
-    const reset = () => {
+    const reset = useCallback(() => {
         scale.value = withSpring(1);
         baseScale.value = 1;
         translateX.value = withSpring(0);
         translateY.value = withSpring(0);
         lastX.value = 0;
         lastY.value = 0;
-    };
+    }, [baseScale, lastX, lastY, scale, translateX, translateY]);
 
     useEffect(() => {
-        if (!visible) { reset(); return; }
-        setIndex(initialIndex);
-    }, [visible, initialIndex]);
+        if (!visible) {
+            reset();
+            return;
+        }
+        const clamped =
+            images.length > 0 ? Math.max(0, Math.min(initialIndex, images.length - 1)) : 0;
+        setIndex(clamped);
+    }, [visible, initialIndex, images.length, reset]);
 
     useEffect(() => {
+        let cancelled = false;
         reset();
-        if (!images[index]) { setResolvedUri(''); return; }
+        if (!images[index]) {
+            setResolvedUri('');
+            return;
+        }
         const uri = images[index];
         const resolve = async () => {
             if (index === 0 && highQualityUri) {
-                const p = highQualityUri.replace('file://', '');
-                if (await RNFS.exists(p)) { setResolvedUri(highQualityUri); return; }
+                if (isRemoteOrContentUri(highQualityUri)) {
+                    if (!cancelled) setResolvedUri(toImageUri(highQualityUri));
+                    return;
+                }
+                const p = highQualityUri.replace(/^file:\/\//, '');
+                if (await RNFS.exists(p)) {
+                    if (!cancelled) setResolvedUri(toImageUri(highQualityUri));
+                    return;
+                }
             }
-            const p = uri.replace('file://', '');
-            setResolvedUri((await RNFS.exists(p)) ? uri : '');
+            if (isRemoteOrContentUri(uri)) {
+                if (!cancelled) setResolvedUri(toImageUri(uri));
+                return;
+            }
+            const p = uri.replace(/^file:\/\//, '');
+            const exists = await RNFS.exists(p);
+            if (!cancelled) {
+                setResolvedUri(exists ? toImageUri(uri) : '');
+            }
         };
         resolve();
-    }, [index, images, visible]);
+        return () => {
+            cancelled = true;
+        };
+    }, [index, images, visible, highQualityUri, reset]);
 
     const goNext = () => {
         if (index < images.length - 1) { reset(); setIndex(i => i + 1); }
@@ -106,7 +141,7 @@ export const ImageViewer: React.FC<ImageViewerProps> = ({
         scale.value = Math.min(5, Math.max(1, baseScale.value * event.nativeEvent.scale));
     };
 
-    const onPinchStateChange = (event: PinchGestureHandlerGestureEvent) => {
+    const onPinchStateChange = (event: PinchGestureHandlerStateChangeEvent) => {
         'worklet';
         if (event.nativeEvent.oldState === State.ACTIVE) {
             baseScale.value = scale.value;
@@ -127,7 +162,7 @@ export const ImageViewer: React.FC<ImageViewerProps> = ({
         translateY.value = lastY.value + event.nativeEvent.translationY;
     };
 
-    const onPanStateChange = (event: PanGestureHandlerGestureEvent) => {
+    const onPanStateChange = (event: PanGestureHandlerStateChangeEvent) => {
         'worklet';
         if (event.nativeEvent.oldState === State.ACTIVE) {
             if (scale.value <= 1) {
@@ -151,7 +186,7 @@ export const ImageViewer: React.FC<ImageViewerProps> = ({
         }
     };
 
-    const onDoubleTap = (event: TapGestureHandlerGestureEvent) => {
+    const onDoubleTap = (event: TapGestureHandlerStateChangeEvent) => {
         'worklet';
         if (event.nativeEvent.state === State.ACTIVE) {
             if (scale.value > 1) {
@@ -215,20 +250,20 @@ export const ImageViewer: React.FC<ImageViewerProps> = ({
                     minPointers={1}
                     maxPointers={2}
                 >
-                    <Animated.View style={styles.fill}>
+                    <AnimatedView style={styles.fill}>
                         <PinchGestureHandler
                             ref={pinchRef}
                             onGestureEvent={onPinchEvent}
                             onHandlerStateChange={onPinchStateChange}
                             simultaneousHandlers={[panRef]}
                         >
-                            <Animated.View style={styles.fill}>
+                            <AnimatedView style={styles.fill}>
                                 <TapGestureHandler
                                     ref={doubleTapRef}
                                     onHandlerStateChange={onDoubleTap}
                                     numberOfTaps={2}
                                 >
-                                    <Animated.View style={[styles.imageWrap, animStyle]}>
+                                    <AnimatedView style={[styles.imageWrap, animStyle]}>
                                         {resolvedUri ? (
                                             <Image
                                                 source={{ uri: resolvedUri }}
@@ -236,11 +271,11 @@ export const ImageViewer: React.FC<ImageViewerProps> = ({
                                                 resizeMode="contain"
                                             />
                                         ) : null}
-                                    </Animated.View>
+                                    </AnimatedView>
                                 </TapGestureHandler>
-                            </Animated.View>
+                            </AnimatedView>
                         </PinchGestureHandler>
-                    </Animated.View>
+                    </AnimatedView>
                 </PanGestureHandler>
 
                 {/* Nav arrows */}

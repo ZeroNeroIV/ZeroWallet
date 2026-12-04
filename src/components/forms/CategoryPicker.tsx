@@ -33,31 +33,10 @@ export const CategoryPicker: React.FC<CategoryPickerProps> = ({
   const [modalVisible, setModalVisible] = React.useState(false);
 
   const filteredCategories = useMemo(() => {
-    console.log('[CategoryPicker] Raw categories:', categories.map(c => ({
-      name: c.name,
-      type: c.type,
-      typeOf: typeof c.type
-    })));
-    console.log('[CategoryPicker] Filter type:', type, 'typeOf:', typeof type);
-    
     if (!type) {
-      console.log('[CategoryPicker] No type filter, returning all categories');
       return categories;
     }
-    
-    const filtered = categories.filter(cat => {
-      const matches = cat.type === type;
-      console.log(`[CategoryPicker] Category "${cat.name}" type="${cat.type}" matches "${type}"? ${matches}`);
-      return matches;
-    });
-    
-    console.log('[CategoryPicker] Filtering result:', {
-      type,
-      totalCategories: categories.length,
-      filteredCount: filtered.length,
-      filtered: filtered.map(c => c.name),
-    });
-    return filtered;
+    return categories.filter((cat) => cat.type === type);
   }, [categories, type]);
 
   const handleSelectCategory = (category: Category) => {
@@ -137,7 +116,7 @@ export const CategoryPicker: React.FC<CategoryPickerProps> = ({
               </View>
             ) : (
               <View style={styles.listContainer}>
-                <FlashList estimatedItemSize={56}
+                <FlashList
                   data={filteredCategories}
                   keyExtractor={(item) => item.id}
                   renderItem={({ item }) => (

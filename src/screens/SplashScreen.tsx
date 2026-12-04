@@ -5,10 +5,13 @@ import Animated, {
     useAnimatedStyle,
     withTiming,
     withSpring,
+    cancelAnimation,
 } from 'react-native-reanimated';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useThemeColors } from '../hooks/useThemeColors';
 import { typography } from '../theme/typography';
+
+const AnimatedView = Animated.View as unknown as React.ComponentType<any>;
 
 export default function SplashScreen() {
     const themeColors = useThemeColors();
@@ -18,6 +21,10 @@ export default function SplashScreen() {
     useEffect(() => {
         opacity.value = withTiming(1, { duration: 800 });
         scale.value = withSpring(1, { damping: 12, stiffness: 100 });
+        return () => {
+            cancelAnimation(opacity);
+            cancelAnimation(scale);
+        };
     }, [opacity, scale]);
 
     const animatedStyle = useAnimatedStyle(() => ({
@@ -27,7 +34,7 @@ export default function SplashScreen() {
 
     return (
         <View style={[styles.container, { backgroundColor: themeColors.background }]}>
-            <Animated.View style={[styles.content, animatedStyle]}>
+            <AnimatedView style={[styles.content, animatedStyle]}>
                 <View style={[styles.iconContainer, { backgroundColor: themeColors.primary }]}>
                     <MaterialCommunityIcons name="wallet" size={64} color="#FFFFFF" />
                 </View>
@@ -35,7 +42,7 @@ export default function SplashScreen() {
                 <Text style={[styles.subtitle, { color: themeColors.textSecondary }]}>
                     Smart Money Tracking
                 </Text>
-            </Animated.View>
+            </AnimatedView>
         </View>
     );
 }

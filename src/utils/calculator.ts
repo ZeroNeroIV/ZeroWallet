@@ -10,61 +10,111 @@
  */
 export function evaluateExpression(expression: string): number | null {
   try {
-    // Remove whitespace
     const cleaned = expression.replace(/\s+/g, '');
-
-    // Return null for empty expression
     if (!cleaned) return null;
 
-    // If just a number, parse and return
-    if (/^-?\d+\.?\d*$/.test(cleaned)) {
-      const num = parseFloat(cleaned);
-      return isNaN(num) ? null : num;
+    // Tokenize numbers (including scientific notation like 1e-7) and operators
+    const tokens: string[] = [];
+    let i = 0;
+    while (i < cleaned.length) {
+      const ch = cleaned[i];
+      if ('+-×÷*/'.includes(ch)) {
+        tokens.push(ch);
+        i++;
+        continue;
+      }
+      if ((ch >= '0' && ch <= '9') || ch === '.') {
+        let j = i;
+        let hasDot = false;
+        let hasExp = false;
+        while (j < cleaned.length) {
+          const c = cleaned[j];
+          if (c >= '0' && c <= '9') {
+            j++;
+          } else if (c === '.' && !hasDot && !hasExp) {
+            hasDot = true;
+            j++;
+          } else if ((c === 'e' || c === 'E') && !hasExp && j > i) {
+            hasExp = true;
+            j++;
+            if (j < cleaned.length && (cleaned[j] === '+' || cleaned[j] === '-')) {
+              j++;
+            }
+          } else {
+            break;
+          }
+        }
+        const rawNum = cleaned.slice(i, j);
+        // Reject stray letters immediately following a number (e.g. "12abc")
+        if (j < cleaned.length && !'+-×÷*/'.includes(cleaned[j])) {
+          return null;
+        }
+        if (!/^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(rawNum)) {
+          return null;
+        }
+        tokens.push(rawNum);
+        i = j;
+        continue;
+      }
+      return null;
     }
 
-    // Split expression into tokens (numbers and operators)
-    const tokens = cleaned.split(/([+\-×÷*/])/);
-
-    // Validate tokens
     if (tokens.length === 0) return null;
 
-    // Start with first number
-    let result = parseFloat(tokens[0]);
-    if (isNaN(result)) return null;
+    let pos = 0;
 
-    // Process operators and numbers left to right
-    for (let i = 1; i < tokens.length; i += 2) {
-      const operator = tokens[i];
-      const nextNum = parseFloat(tokens[i + 1]);
-
-      if (isNaN(nextNum)) return null;
-
-      switch (operator) {
-        case '+':
-          result += nextNum;
-          break;
-        case '-':
-          result -= nextNum;
-          break;
-        case '×':
-        case '*':
-          result *= nextNum;
-          break;
-        case '÷':
-        case '/':
-          if (nextNum === 0) return null; // Division by zero
-          result /= nextNum;
-          break;
-        default:
-          return null;
+    const parseFactor = (): number | null => {
+      if (pos >= tokens.length) return null;
+      const tok = tokens[pos];
+      if (tok === '+' || tok === '-') {
+        pos++;
+        const operand = parseFactor();
+        if (operand === null) return null;
+        return tok === '-' ? -operand : operand;
       }
+      if ('×÷*/'.includes(tok)) return null;
+      const num = Number(tok);
+      if (!Number.isFinite(num)) return null;
+      pos++;
+      return num;
+    };
+
+    const parseTerm = (): number | null => {
+      let left = parseFactor();
+      if (left === null) return null;
+      while (pos < tokens.length && (tokens[pos] === '*' || tokens[pos] === '×' || tokens[pos] === '/' || tokens[pos] === '÷')) {
+        const op = tokens[pos++];
+        const right = parseFactor();
+        if (right === null) return null;
+        if (op === '/' || op === '÷') {
+          if (right === 0) return null;
+          left = left / right;
+        } else {
+          left = left * right;
+        }
+      }
+      return left;
+    };
+
+    const parseExpr = (): number | null => {
+      let left = parseTerm();
+      if (left === null) return null;
+      while (pos < tokens.length && (tokens[pos] === '+' || tokens[pos] === '-')) {
+        const op = tokens[pos++];
+        const right = parseTerm();
+        if (right === null) return null;
+        left = op === '+' ? left + right : left - right;
+      }
+      return left;
+    };
+
+    const result = parseExpr();
+    if (result === null || pos !== tokens.length || !Number.isFinite(result)) {
+      return null;
     }
 
-    // Return null for invalid results
-    if (!isFinite(result) || isNaN(result)) return null;
-
-    return result;
-  } catch (error) {
+    return Number(result.toFixed(6));
+  } catch {
     return null;
   }
 }

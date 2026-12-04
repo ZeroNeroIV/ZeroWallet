@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
     View,
     Text,
@@ -14,13 +14,11 @@ import { spacing } from '../../theme/spacing';
 import { typography } from '../../theme/typography';
 import { useThemeColors } from '../../hooks/useThemeColors';
 import {
-    convertCurrency,
     getExchangeRate,
     areCachedRatesStale,
 } from '../../services/currencyService';
 import {
     getCurrencyByCode,
-    formatCurrency,
 } from '../../constants/currencies';
 
 interface CurrencyConversionModalProps {
@@ -52,48 +50,26 @@ export const CurrencyConversionModal: React.FC<CurrencyConversionModalProps> = (
     const [exchangeRate, setExchangeRate] = useState<number | null>(null);
     const [loading, setLoading] = useState(false);
     const [lastUpdate, setLastUpdate] = useState<Date | null>(null);
+    const amountRef = useRef(amount);
+    amountRef.current = amount;
 
     const styles = useMemo(() => createStyles(themeColors), [themeColors]);
 
     const fromCurrencyObj = getCurrencyByCode(currentFrom);
     const toCurrencyObj = getCurrencyByCode(currentTo);
 
-    // Sync currencies when props change or modal becomes visible
-    useEffect(() => {
-        if (visible) {
-            setCurrentFrom(fromCurrency);
-            setCurrentTo(toCurrency);
-            setAmount(initialAmount ? initialAmount.toString() : '');
-        }
-    }, [visible, fromCurrency, toCurrency, initialAmount]);
-
-    // Fetch exchange rate and convert when currencies change
-    useEffect(() => {
-        if (visible && currentFrom && currentTo) {
-            fetchAndConvert(currentFrom, currentTo);
-        }
-    }, [visible, currentFrom, currentTo]);
-
-    // Update conversion when amount changes
-    useEffect(() => {
-        if (amount && exchangeRate && !loading) {
-            const numAmount = parseFloat(amount);
-            if (!isNaN(numAmount)) {
-                setConvertedAmount(Math.round(numAmount * exchangeRate * 1000) / 1000);
-            }
-        }
-    }, [amount, exchangeRate, loading]);
-
-    const fetchAndConvert = async (from: string, to: string) => {
+    const fetchAndConvert = useCallback(async (from: string, to: string) => {
         setLoading(true);
+        setConvertedAmount(null);
         try {
             const rate = await getExchangeRate(from, to);
             setExchangeRate(rate);
             setLastUpdate(new Date());
 
             // Convert initial amount if provided
-            if (amount) {
-                const numAmount = parseFloat(amount);
+            const currentAmount = amountRef.current;
+            if (currentAmount) {
+                const numAmount = parseFloat(currentAmount);
                 if (!isNaN(numAmount)) {
                     setConvertedAmount(Math.round(numAmount * rate * 1000) / 1000);
                 }
@@ -109,6 +85,8 @@ export const CurrencyConversionModal: React.FC<CurrencyConversionModalProps> = (
             }
         } catch (error) {
             console.error('[CurrencyConversion] Failed to fetch exchange rate:', error);
+            setExchangeRate(null);
+            setConvertedAmount(null);
             Alert.alert(
                 'Error',
                 'Failed to fetch exchange rates. Please check your internet connection.',
@@ -117,7 +95,33 @@ export const CurrencyConversionModal: React.FC<CurrencyConversionModalProps> = (
         } finally {
             setLoading(false);
         }
-    };
+    }, []);
+
+    // Sync currencies when props change or modal becomes visible
+    useEffect(() => {
+        if (visible) {
+            setCurrentFrom(fromCurrency);
+            setCurrentTo(toCurrency);
+            setAmount(initialAmount ? initialAmount.toString() : '');
+        }
+    }, [visible, fromCurrency, toCurrency, initialAmount]);
+
+    // Fetch exchange rate and convert when currencies change
+    useEffect(() => {
+        if (visible && currentFrom && currentTo) {
+            fetchAndConvert(currentFrom, currentTo);
+        }
+    }, [visible, currentFrom, currentTo, fetchAndConvert]);
+
+    // Update conversion when amount changes
+    useEffect(() => {
+        if (amount && exchangeRate && !loading) {
+            const numAmount = parseFloat(amount);
+            if (!isNaN(numAmount)) {
+                setConvertedAmount(Math.round(numAmount * exchangeRate * 1000) / 1000);
+            }
+        }
+    }, [amount, exchangeRate, loading]);
 
     const handleSwapCurrencies = () => {
         const nextFrom = currentTo;

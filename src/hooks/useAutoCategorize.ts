@@ -34,6 +34,7 @@ export function useAutoCategorize(type: 'income' | 'expense', options: UseAutoCa
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const requestIdRef = useRef(0);
 
   const suggest = useCallback(
     async (description: string, amount?: number, categories?: Category[]): Promise<CategorizationOutcome | null> => {
@@ -45,6 +46,7 @@ export function useAutoCategorize(type: 'income' | 'expense', options: UseAutoCa
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
+      const reqId = ++requestIdRef.current;
 
       setLoading(true);
       setError(null);
@@ -59,21 +61,29 @@ export function useAutoCategorize(type: 'income' | 'expense', options: UseAutoCa
             signal: controller.signal,
           },
         );
+        if (controller.signal.aborted || reqId !== requestIdRef.current) {
+          return null;
+        }
         setSuggestion(outcome);
         return outcome;
       } catch (e: any) {
-        if (e?.name === 'AbortError') return null;
+        if (e?.name === 'AbortError' || controller.signal.aborted || reqId !== requestIdRef.current) {
+          return null;
+        }
         const message = e?.message || 'Failed to suggest a category';
         setError(message);
         return null;
       } finally {
-        setLoading(false);
+        if (reqId === requestIdRef.current) {
+          setLoading(false);
+        }
       }
     },
     [type, currentUser?.id, options.autoThreshold, options.allowCreateNew],
   );
 
   const clear = useCallback(() => {
+    requestIdRef.current += 1;
     abortRef.current?.abort();
     setSuggestion(null);
     setError(null);

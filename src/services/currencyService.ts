@@ -86,6 +86,27 @@ export const FALLBACK_EXCHANGE_RATES: Record<string, number> = {
     NPR: 133.0,
 };
 
+const parseCachedRates = (raw: string, timestamp: number): ExchangeRates | null => {
+    try {
+        const parsedData = JSON.parse(raw);
+        if (
+            !parsedData ||
+            typeof parsedData !== 'object' ||
+            !parsedData.rates ||
+            typeof parsedData.rates !== 'object'
+        ) {
+            return null;
+        }
+        return {
+            ...parsedData,
+            base: typeof parsedData.base === 'string' ? parsedData.base : 'USD',
+            timestamp,
+        };
+    } catch {
+        return null;
+    }
+};
+
 /**
  * Get exchange rates (from cache or fresh from API)
  */
@@ -101,12 +122,13 @@ export const getExchangeRates = async (
 
         // Use cache if less than 5 minutes old
         if (age < CACHE_DURATION) {
-            console.log('[CurrencyService] Using cached rates (age:', Math.round(age / 1000), 'seconds)');
-            const parsedData = JSON.parse(cachedData);
-            return {
-                ...parsedData,
-                timestamp: cachedTimestamp,
-            };
+            const parsedData = parseCachedRates(cachedData, cachedTimestamp);
+            if (parsedData) {
+                console.log('[CurrencyService] Using cached rates (age:', Math.round(age / 1000), 'seconds)');
+                return parsedData;
+            }
+            storage.remove(CACHE_KEY);
+            storage.remove(CACHE_TIMESTAMP_KEY);
         }
     }
 
@@ -120,14 +142,15 @@ export const getExchangeRates = async (
 
         return freshRates;
     } catch (error) {
-        // If fetch fails but we have stale cache, use it
+        // If fetch fails but we have valid stale cache, use it
         if (cachedData && cachedTimestamp) {
-            console.warn('[CurrencyService] Using stale cached rates due to fetch failure');
-            const parsedData = JSON.parse(cachedData);
-            return {
-                ...parsedData,
-                timestamp: cachedTimestamp,
-            };
+            const parsedData = parseCachedRates(cachedData, cachedTimestamp);
+            if (parsedData) {
+                console.warn('[CurrencyService] Using stale cached rates due to fetch failure');
+                return parsedData;
+            }
+            storage.remove(CACHE_KEY);
+            storage.remove(CACHE_TIMESTAMP_KEY);
         }
 
         // Use fallback bundled rates if offline and no cache
@@ -152,6 +175,10 @@ export const convertCurrency = async (
     exchangeRate: number;
     timestamp: number;
 }> => {
+    if (!Number.isFinite(amount)) {
+        throw new Error('Invalid amount for currency conversion');
+    }
+
     const fromCode = (fromCurrency || 'USD').trim().toUpperCase();
     const toCode = (toCurrency || 'USD').trim().toUpperCase();
 
@@ -170,7 +197,7 @@ export const convertCurrency = async (
     const fromRate = fromCode === 'USD' ? 1 : (rates.rates[fromCode] ?? FALLBACK_EXCHANGE_RATES[fromCode]);
     const toRate = toCode === 'USD' ? 1 : (rates.rates[toCode] ?? FALLBACK_EXCHANGE_RATES[toCode]);
 
-    if (!fromRate || !toRate) {
+    if (!Number.isFinite(fromRate) || fromRate <= 0 || !Number.isFinite(toRate) || toRate <= 0) {
         throw new Error(`Exchange rate not available for ${fromCurrency} or ${toCurrency}`);
     }
 
@@ -235,7 +262,7 @@ export const getExchangeRate = async (
     const fromRate = fromCode === 'USD' ? 1 : (rates.rates[fromCode] ?? FALLBACK_EXCHANGE_RATES[fromCode]);
     const toRate = toCode === 'USD' ? 1 : (rates.rates[toCode] ?? FALLBACK_EXCHANGE_RATES[toCode]);
 
-    if (!fromRate || !toRate) {
+    if (!Number.isFinite(fromRate) || fromRate <= 0 || !Number.isFinite(toRate) || toRate <= 0) {
         throw new Error(`Exchange rate not available for ${fromCurrency} or ${toCurrency}`);
     }
 

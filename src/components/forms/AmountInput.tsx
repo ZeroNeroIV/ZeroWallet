@@ -45,9 +45,10 @@ export const AmountInput: React.FC<AmountInputProps> = ({
       cleaned = parts[0] + '.' + parts.slice(1).join('');
     }
 
-    // Limit to 3 decimal places
-    if (parts.length === 2 && parts[1].length > 3) {
-      cleaned = parts[0] + '.' + parts[1].slice(0, 3);
+    // Re-split after collapsing multiple decimal points before truncating decimals
+    const normalizedParts = cleaned.split('.');
+    if (normalizedParts.length === 2 && normalizedParts[1].length > 3) {
+      cleaned = normalizedParts[0] + '.' + normalizedParts[1].slice(0, 3);
     }
 
     return cleaned;
@@ -71,8 +72,6 @@ export const AmountInput: React.FC<AmountInputProps> = ({
   const handleCalculatorCancel = () => {
     setShowCalculator(false);
   };
-
-  const displayValue = value ? `${currency}${value}` : '';
 
   return (
     <View style={styles.container}>

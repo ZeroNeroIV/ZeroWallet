@@ -22,8 +22,11 @@ import Animated, {
   withDelay,
   withSequence,
   runOnJS,
+  cancelAnimation,
 } from 'react-native-reanimated';
 import { colors } from '../../theme/colors';
+
+const AnimatedView = Animated.View as unknown as React.ComponentType<any>;
 
 interface SplashScreenProps {
   onFinish?: () => void;
@@ -46,6 +49,10 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
         })
       )
     );
+    return () => {
+      cancelAnimation(opacity);
+      cancelAnimation(scale);
+    };
   }, [onFinish, opacity, scale]);
 
   const animatedLogoStyle = useAnimatedStyle(() => ({
@@ -55,13 +62,13 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
 
   return (
     <View style={styles.container}>
-      <Animated.View style={[styles.logoContainer, animatedLogoStyle]}>
+      <AnimatedView style={[styles.logoContainer, animatedLogoStyle]}>
         <Image
           source={require('../../../wallet.png')}
           style={styles.logo as ImageStyle}
           resizeMode="contain"
         />
-      </Animated.View>
+      </AnimatedView>
     </View>
   );
 };

@@ -183,7 +183,6 @@ export const CurrencyPicker: React.FC<CurrencyPickerProps> = ({
                         <View style={styles.listContainer}>
                             <FlashList
                                 data={filteredCurrencies}
-                                estimatedItemSize={60}
                                 keyExtractor={(item) => item.code}
                                 renderItem={renderCurrencyItem}
                                 showsVerticalScrollIndicator={true}

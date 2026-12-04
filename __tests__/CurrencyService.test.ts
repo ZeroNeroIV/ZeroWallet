@@ -23,40 +23,40 @@ describe('CurrencyService & Currency Utilities', () => {
   });
 
   describe('formatCurrency', () => {
-    it('formats positive amounts with 3 decimals and correct symbol', () => {
-      expect(formatCurrency(10.5, 'USD')).toBe('$10.500');
-      expect(formatCurrency(1234.56, 'EUR')).toBe('€1,234.560');
-      expect(formatCurrency(0, 'USD')).toBe('$0.000');
+    it('formats positive amounts with 3 decimals and ISO code prefix', () => {
+      expect(formatCurrency(10.5, 'USD')).toBe('USD 10.500');
+      expect(formatCurrency(1234.56, 'EUR')).toBe('EUR 1,234.560');
+      expect(formatCurrency(0, 'USD')).toBe('USD 0.000');
     });
 
-    it('formats negative amounts with the minus sign before the symbol', () => {
-      expect(formatCurrency(-10.5, 'USD')).toBe('-$10.500');
-      expect(formatCurrency(-1234.56, 'EUR')).toBe('-€1,234.560');
+    it('formats negative amounts with the minus sign before the ISO code', () => {
+      expect(formatCurrency(-10.5, 'USD')).toBe('-USD 10.500');
+      expect(formatCurrency(-1234.56, 'EUR')).toBe('-EUR 1,234.560');
     });
 
     it('handles lowercase and mixed-case currency codes', () => {
-      expect(formatCurrency(50, 'usd')).toBe('$50.000');
-      expect(formatCurrency(-50, 'eur')).toBe('-€50.000');
-      expect(formatCurrency(100, 'Jod')).toBe('د.ا100.000');
+      expect(formatCurrency(50, 'usd')).toBe('USD 50.000');
+      expect(formatCurrency(-50, 'eur')).toBe('-EUR 50.000');
+      expect(formatCurrency(100, 'Jod')).toBe('JOD 100.000');
     });
 
-    it('falls back to currency code if currency is not recognized', () => {
-      expect(formatCurrency(75, 'XYZ')).toBe('XYZ75.000');
-      expect(formatCurrency(-75, 'XYZ')).toBe('-XYZ75.000');
+    it('formats unrecognized currency codes using uppercase ISO prefix', () => {
+      expect(formatCurrency(75, 'XYZ')).toBe('XYZ 75.000');
+      expect(formatCurrency(-75, 'XYZ')).toBe('-XYZ 75.000');
     });
 
-    it('supports showCode flag', () => {
-      expect(formatCurrency(10.5, 'USD', true)).toBe('$10.500 USD');
-      expect(formatCurrency(-10.5, 'EUR', true)).toBe('-€10.500 EUR');
+    it('keeps ISO format regardless of showCode flag', () => {
+      expect(formatCurrency(10.5, 'USD', true)).toBe('USD 10.500');
+      expect(formatCurrency(-10.5, 'EUR', true)).toBe('-EUR 10.500');
     });
   });
 
   describe('getCurrencySymbol and getCurrencyByCode', () => {
-    it('is case-insensitive', () => {
-      expect(getCurrencySymbol('usd')).toBe('$');
-      expect(getCurrencySymbol('USD')).toBe('$');
-      expect(getCurrencySymbol('eur')).toBe('€');
-      expect(getCurrencySymbol('jod')).toBe('د.ا');
+    it('is case-insensitive and returns uppercase ISO code', () => {
+      expect(getCurrencySymbol('usd')).toBe('USD');
+      expect(getCurrencySymbol('USD')).toBe('USD');
+      expect(getCurrencySymbol('eur')).toBe('EUR');
+      expect(getCurrencySymbol('jod')).toBe('JOD');
     });
 
     it('returns uppercase code if unknown', () => {
@@ -119,6 +119,31 @@ describe('CurrencyService & Currency Utilities', () => {
       expect(rates.rates.USD).toBe(1);
       expect(rates.rates.EUR).toBe(FALLBACK_EXCHANGE_RATES.EUR);
       expect(rates.rates.JOD).toBe(FALLBACK_EXCHANGE_RATES.JOD);
+    });
+
+    it('recovers cleanly from corrupt cached rate JSON without throwing', async () => {
+      jest.resetModules();
+      const sharedStorage = {
+        getString: jest.fn().mockReturnValueOnce('{corrupt-json'),
+        getNumber: jest.fn().mockReturnValueOnce(Date.now()),
+        set: jest.fn(),
+        remove: jest.fn(),
+        delete: jest.fn(),
+        contains: jest.fn(),
+        clearAll: jest.fn(),
+        getBoolean: jest.fn(),
+      };
+      jest.doMock('react-native-mmkv', () => ({
+        createMMKV: () => sharedStorage,
+      }));
+      global.fetch = jest.fn().mockRejectedValue(new Error('Offline'));
+
+      const { getExchangeRates: getRatesFresh, FALLBACK_EXCHANGE_RATES: FALLBACK } = require('../src/services/currencyService');
+      const rates = await getRatesFresh(false);
+      expect(sharedStorage.remove).toHaveBeenCalledWith('exchange_rates');
+      expect(rates.base).toBe('USD');
+      expect(rates.rates.EUR).toBe(FALLBACK.EUR);
+      jest.dontMock('react-native-mmkv');
     });
   });
 

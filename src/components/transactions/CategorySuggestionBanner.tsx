@@ -73,7 +73,7 @@ export const CategorySuggestionBanner: React.FC<CategorySuggestionBannerProps> =
     return (
       <View style={styles.container}>
         <View style={styles.header}>
-          <Icon name="sparkles" size={18} color={themeColors.primary} />
+          <Icon name="creation" size={18} color={themeColors.primary} />
           <Text style={styles.title}>New category suggested</Text>
           <TouchableOpacity style={styles.dismiss} onPress={onDismiss} disabled={busy}>
             <Icon name="close" size={18} color={themeColors.textSecondary} />
@@ -116,7 +116,7 @@ export const CategorySuggestionBanner: React.FC<CategorySuggestionBannerProps> =
   return (
     <View style={styles.container}>
       <View style={styles.header}>
-        <Icon name="sparkles" size={18} color={themeColors.primary} />
+        <Icon name="creation" size={18} color={themeColors.primary} />
         <Text style={styles.title}>Suggested: {suggestion.choice.categoryName}</Text>
         <TouchableOpacity style={styles.dismiss} onPress={onDismiss} disabled={busy}>
           <Icon name="close" size={18} color={themeColors.textSecondary} />

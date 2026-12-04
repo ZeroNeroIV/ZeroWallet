@@ -342,7 +342,7 @@ function buildProposal(name: string, description: string, icon?: string, color?:
 export function deriveCategoryName(description: string): string {
   const stopwords = new Set(['the', 'a', 'an', 'at', 'to', 'for', 'of', 'and', 'my', 'on', 'in']);
   const words = description
-    .replace(/[^a-zA-Z0-9\s]/g, ' ')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .split(/\s+/)
     .filter((w) => w && !stopwords.has(w.toLowerCase()) && isNaN(Number(w)))
     .slice(0, 3);
@@ -353,7 +353,14 @@ export function deriveCategoryName(description: string): string {
 function guessIcon(text: string): string {
   const lower = text.toLowerCase();
   for (const entry of KEYWORD_ICON_HINTS) {
-    if (entry.keywords.some((k) => lower.includes(k))) return entry.icon;
+    if (
+      entry.keywords.some((k) => {
+        const escaped = k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        return new RegExp(`(?:^|[^\\p{L}\\p{N}])${escaped}(?:$|[^\\p{L}\\p{N}])`, 'u').test(lower);
+      })
+    ) {
+      return entry.icon;
+    }
   }
   return 'shopping';
 }
@@ -377,7 +384,7 @@ function toTitleCase(value: string): string {
 /** True when the app may auto-apply the suggestion without asking. */
 export function isAutoApplicable(
   outcome: CategorizationOutcome,
-  autoThreshold = CATEGORIZATION_DEFAULTS.AUTO_THRESHOLD,
+  autoThreshold: number = CATEGORIZATION_DEFAULTS.AUTO_THRESHOLD,
 ): boolean {
   return outcome.kind === 'match' && outcome.choice.confidence >= autoThreshold;
 }
@@ -385,7 +392,7 @@ export function isAutoApplicable(
 /** True when the app should show the suggestion for confirmation. */
 export function needsConfirmation(
   outcome: CategorizationOutcome,
-  suggestThreshold = CATEGORIZATION_DEFAULTS.SUGGEST_THRESHOLD,
+  suggestThreshold: number = CATEGORIZATION_DEFAULTS.SUGGEST_THRESHOLD,
 ): boolean {
   if (outcome.kind === 'create_new') return true;
   return outcome.choice.confidence >= suggestThreshold;
