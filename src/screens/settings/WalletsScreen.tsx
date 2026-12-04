@@ -52,6 +52,7 @@ export default function WalletsScreen() {
   // Form modal state
   const [formModalVisible, setFormModalVisible] = useState(false);
   const [editingWallet, setEditingWallet] = useState<Wallet | null>(null);
+  const [isReordering, setIsReordering] = useState(false);
 
   const loadData = useCallback(async () => {
     if (!currentAccountId) return;
@@ -104,14 +105,32 @@ export default function WalletsScreen() {
     return sum;
   }, [wallets, derivedBalances]);
 
-  // Sort wallets: highest balance first
+  // Respect user-defined sortOrder (with fallback to createdAt)
   const sortedWallets = useMemo(() => {
     return [...wallets].sort((a, b) => {
-      const balA = derivedBalances[a.id] ?? 0;
-      const balB = derivedBalances[b.id] ?? 0;
-      return balB - balA;
+      const orderDiff = (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+      if (orderDiff !== 0) return orderDiff;
+      return (a.createdAt ?? 0) - (b.createdAt ?? 0);
     });
-  }, [wallets, derivedBalances]);
+  }, [wallets]);
+
+  const handleMoveWallet = useCallback(
+    async (index: number, direction: -1 | 1) => {
+      if (!currentAccountId) return;
+      const targetIndex = index + direction;
+      if (targetIndex < 0 || targetIndex >= sortedWallets.length) return;
+      triggerHaptic('selection');
+      const next = [...sortedWallets];
+      const [moved] = next.splice(index, 1);
+      next.splice(targetIndex, 0, moved);
+      await new WalletRepository().reorderWallets(
+        currentAccountId,
+        next.map((w) => w.id)
+      );
+      await refresh();
+    },
+    [currentAccountId, sortedWallets, refresh]
+  );
 
   const handleWalletPress = (wallet: Wallet) => {
     navigation.navigate('WalletDetails', { walletId: wallet.id });
@@ -423,23 +442,66 @@ export default function WalletsScreen() {
           <Text style={[styles.sectionTitle, { color: themeColors.textMuted }]}>
             ARCHITECTURAL LEDGER
           </Text>
-          <Text style={[styles.sectionSub, { color: themeColors.textMuted }]}>
-            SORTED BY BALANCE
-          </Text>
+          {sortedWallets.length > 1 ? (
+            <TouchableOpacity
+              onPress={() => {
+                triggerHaptic('selection');
+                setIsReordering((prev) => !prev);
+              }}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            >
+              <Text style={[styles.sectionSub, { color: themeColors.primary }]}>
+                {isReordering ? 'DONE' : 'REORDER'}
+              </Text>
+            </TouchableOpacity>
+          ) : null}
         </View>
 
         {/* Unified Single-Tier Architectural List */}
         <View style={styles.listContainer}>
-          {sortedWallets.map((wallet) => (
-            <WalletArchitecturalCard
-              key={wallet.id}
-              wallet={wallet}
-              balance={derivedBalances[wallet.id] ?? 0}
-              currency={currency}
-              isBalanceHidden={isBalanceHidden}
-              onPress={() => handleWalletPress(wallet)}
-              onLongPress={() => handleWalletLongPress(wallet)}
-            />
+          {sortedWallets.map((wallet, idx) => (
+            <View key={wallet.id} style={styles.walletRowWrap}>
+              <View style={styles.walletCardFlex}>
+                <WalletArchitecturalCard
+                  wallet={wallet}
+                  balance={derivedBalances[wallet.id] ?? 0}
+                  currency={currency}
+                  isBalanceHidden={isBalanceHidden}
+                  onPress={() => handleWalletPress(wallet)}
+                  onLongPress={() => handleWalletLongPress(wallet)}
+                />
+              </View>
+              {isReordering ? (
+                <View style={styles.reorderControls}>
+                  <TouchableOpacity
+                    disabled={idx === 0}
+                    onPress={() => handleMoveWallet(idx, -1)}
+                    style={[styles.reorderBtn, { borderColor: themeColors.hairline }]}
+                    accessibilityLabel={`Move ${wallet.name} up`}
+                  >
+                    <MaterialCommunityIcons
+                      name="arrow-up"
+                      size={16}
+                      color={idx === 0 ? themeColors.textMuted : themeColors.text}
+                    />
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    disabled={idx === sortedWallets.length - 1}
+                    onPress={() => handleMoveWallet(idx, 1)}
+                    style={[styles.reorderBtn, { borderColor: themeColors.hairline }]}
+                    accessibilityLabel={`Move ${wallet.name} down`}
+                  >
+                    <MaterialCommunityIcons
+                      name="arrow-down"
+                      size={16}
+                      color={
+                        idx === sortedWallets.length - 1 ? themeColors.textMuted : themeColors.text
+                      }
+                    />
+                  </TouchableOpacity>
+                </View>
+              ) : null}
+            </View>
           ))}
         </View>
       </ScrollView>
@@ -585,5 +647,26 @@ const styles = StyleSheet.create({
   },
   listContainer: {
     marginTop: 2,
+  },
+  walletRowWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  walletCardFlex: {
+    flex: 1,
+  },
+  reorderControls: {
+    flexDirection: 'column',
+    gap: 6,
+    marginBottom: 10,
+  },
+  reorderBtn: {
+    width: 32,
+    height: 32,
+    borderWidth: 1,
+    borderRadius: borderRadius.xs,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

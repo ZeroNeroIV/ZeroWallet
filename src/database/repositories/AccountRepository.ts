@@ -1,8 +1,9 @@
 // Account Repository — extends BaseRepository
-import { executeSql } from '../index';
+import { executeSql, withTransaction } from '../index';
 import { BaseRepository } from '../BaseRepository';
 import type { Account } from '../../types/models';
 import type { FieldMapping } from '../types';
+import { useAccountStore } from '../../store/accountStore';
 
 const FIELD_MAPPINGS: FieldMapping[] = [
   { field: 'userId', column: 'user_id' },
@@ -11,6 +12,7 @@ const FIELD_MAPPINGS: FieldMapping[] = [
   { field: 'icon', column: 'icon' },
   { field: 'color', column: 'color' },
   { field: 'isDefault', column: 'is_default' },
+  { field: 'sortOrder', column: 'sort_order' },
 ];
 
 export class AccountRepository extends BaseRepository<Account> {
@@ -26,6 +28,7 @@ export class AccountRepository extends BaseRepository<Account> {
       icon: row.icon as string,
       color: row.color as string,
       isDefault: (row.is_default as number) === 1,
+      sortOrder: Number(row.sort_order ?? 0) || 0,
       createdAt: row.created_at as number,
       updatedAt: row.updated_at as number,
     };
@@ -38,6 +41,7 @@ export class AccountRepository extends BaseRepository<Account> {
     icon: string;
     color: string;
     isDefault: boolean;
+    sortOrder?: number;
   }): Promise<Account> {
     if (data.isDefault) {
       await executeSql(
@@ -52,7 +56,7 @@ export class AccountRepository extends BaseRepository<Account> {
 
   async findByUser(userId: string): Promise<Account[]> {
     return this.rawQuery(
-      'SELECT * FROM accounts WHERE user_id = ? ORDER BY is_default DESC, created_at ASC',
+      'SELECT * FROM accounts WHERE user_id = ? ORDER BY sort_order ASC, is_default DESC, created_at ASC',
       [userId],
     );
   }
@@ -78,5 +82,19 @@ export class AccountRepository extends BaseRepository<Account> {
       }
     }
     await super.update(id, updates);
+  }
+
+  async reorderAccounts(userId: string, orderedAccountIds: string[]): Promise<void> {
+    if (orderedAccountIds.length === 0) return;
+    const now = Date.now();
+    await withTransaction(async () => {
+      for (let i = 0; i < orderedAccountIds.length; i++) {
+        await executeSql(
+          'UPDATE accounts SET sort_order = ?, updated_at = ? WHERE id = ? AND user_id = ?',
+          [i, now, orderedAccountIds[i], userId],
+        );
+      }
+    });
+    useAccountStore.getState().bumpDataRevision();
   }
 }

@@ -99,6 +99,9 @@ async function applyMigration(
     case 17:
       await migration_v17(database);
       break;
+    case 18:
+      await migration_v18(database);
+      break;
 
     default:
       console.warn(`[Migrations] No migration defined for version ${version}`);
@@ -1438,6 +1441,20 @@ async function migration_v17(database: SQLite.SQLiteDatabase): Promise<void> {
 
   console.log('[Migration v17] Successfully applied migration v17');
 }
+
+async function migration_v18(database: SQLite.SQLiteDatabase): Promise<void> {
+  console.log('[Migration v18] Adding sort_order column to accounts');
+  const colsRes = await database.executeSql('PRAGMA table_info(accounts);');
+  const colNames = new Set<string>();
+  for (let i = 0; i < colsRes[0].rows.length; i++) {
+    colNames.add(colsRes[0].rows.item(i).name);
+  }
+  if (!colNames.has('sort_order')) {
+    await database.executeSql('ALTER TABLE accounts ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0;');
+  }
+  console.log('[Migration v18] Successfully applied migration v18');
+}
+
 
 
 

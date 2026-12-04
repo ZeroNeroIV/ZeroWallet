@@ -43,6 +43,7 @@ export default function AccountsListScreen() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [isReordering, setIsReordering] = useState(false);
 
   const styles = useMemo(() => createStyles(themeColors), [themeColors]);
 
@@ -114,7 +115,24 @@ export default function AccountsListScreen() {
     );
   };
 
-  const renderAccount = ({ item }: { item: Account }) => {
+  const handleMoveAccount = useCallback(
+    async (index: number, direction: -1 | 1) => {
+      if (!currentUser) return;
+      const targetIndex = index + direction;
+      if (targetIndex < 0 || targetIndex >= accounts.length) return;
+      const next = [...accounts];
+      const [moved] = next.splice(index, 1);
+      next.splice(targetIndex, 0, moved);
+      setAccounts(next);
+      await new AccountRepository().reorderAccounts(
+        currentUser.id,
+        next.map((a) => a.id)
+      );
+    },
+    [accounts, currentUser]
+  );
+
+  const renderAccount = ({ item, index }: { item: Account; index: number }) => {
     const isCurrent = item.id === currentAccountId;
     const rawBalance = balances[item.id];
     const balance = rawBalance ? normalizeAccountBalance(rawBalance, item.id) : null;
@@ -160,13 +178,42 @@ export default function AccountsListScreen() {
           />
         </TouchableOpacity>
 
-        <TouchableOpacity
-          style={styles.settingsButton}
-          onPress={() => navigation.navigate('AccountSettings', { accountId: item.id })}
-          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-        >
-          <Icon name="cog-outline" size={22} color={themeColors.textSecondary} />
-        </TouchableOpacity>
+        {isReordering ? (
+          <View style={styles.reorderCol}>
+            <TouchableOpacity
+              disabled={index === 0}
+              onPress={() => handleMoveAccount(index, -1)}
+              style={styles.reorderIconBtn}
+              accessibilityLabel={`Move ${item.name} up`}
+            >
+              <Icon
+                name="arrow-up"
+                size={18}
+                color={index === 0 ? themeColors.border : themeColors.text}
+              />
+            </TouchableOpacity>
+            <TouchableOpacity
+              disabled={index === accounts.length - 1}
+              onPress={() => handleMoveAccount(index, 1)}
+              style={styles.reorderIconBtn}
+              accessibilityLabel={`Move ${item.name} down`}
+            >
+              <Icon
+                name="arrow-down"
+                size={18}
+                color={index === accounts.length - 1 ? themeColors.border : themeColors.text}
+              />
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <TouchableOpacity
+            style={styles.settingsButton}
+            onPress={() => navigation.navigate('AccountSettings', { accountId: item.id })}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          >
+            <Icon name="cog-outline" size={22} color={themeColors.textSecondary} />
+          </TouchableOpacity>
+        )}
       </View>
     );
   };
@@ -181,9 +228,19 @@ export default function AccountsListScreen() {
 
   return (
     <View style={styles.container}>
+      {accounts.length > 1 ? (
+        <View style={styles.reorderBar}>
+          <Text style={styles.reorderBarHint}>
+            {isReordering ? 'Tap arrows to reorder accounts' : `${accounts.length} accounts`}
+          </Text>
+          <TouchableOpacity onPress={() => setIsReordering((prev) => !prev)}>
+            <Text style={styles.reorderBarBtn}>{isReordering ? 'DONE' : 'REORDER'}</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
       <FlashList
         data={accounts}
-        extraData={{ currentAccountId, balances }}
+        extraData={{ currentAccountId, balances, isReordering }}
         renderItem={renderAccount}
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.listContent}
@@ -309,5 +366,33 @@ const createStyles = (themeColors: ReturnType<typeof useThemeColors>) => StyleSh
     backgroundColor: themeColors.surface,
     borderTopWidth: 1,
     borderTopColor: themeColors.border,
+  },
+  reorderBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderBottomWidth: 1,
+    borderBottomColor: themeColors.border,
+    backgroundColor: themeColors.surface,
+  },
+  reorderBarHint: {
+    fontSize: typography.fontSize.xs,
+    color: themeColors.textSecondary,
+  },
+  reorderBarBtn: {
+    fontSize: typography.fontSize.xs,
+    fontWeight: typography.fontWeight.bold,
+    color: themeColors.primary,
+    letterSpacing: 0.8,
+  },
+  reorderCol: {
+    flexDirection: 'column',
+    gap: 4,
+    marginLeft: spacing.xs,
+  },
+  reorderIconBtn: {
+    padding: 4,
   },
 });

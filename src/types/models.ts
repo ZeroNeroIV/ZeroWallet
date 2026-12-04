@@ -25,6 +25,7 @@ export interface Account {
   icon: string; // Icon name
   color: string; // Hex color
   isDefault: boolean;
+  sortOrder?: number;
   createdAt: number;
   updatedAt: number;
 }
