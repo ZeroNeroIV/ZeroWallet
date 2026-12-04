@@ -26,7 +26,10 @@ export type MainStackParamList = {
     fromWalletId?: string;
     toWalletId?: string;
   } | undefined;
-  TransactionHistory: undefined;
+  TransactionHistory: {
+    categoryId?: string;
+    categoryName?: string;
+  } | undefined;
   TransactionDetails: {
     transactionId: string;
   };

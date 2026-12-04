@@ -1,5 +1,5 @@
 // Simplizum Log & Edit Transaction — Swift Minimalist Flow with Tabular Figures & Category Grid
-import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -16,10 +16,8 @@ import {
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { StackNavigationProp } from '@react-navigation/stack';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
-import { format } from 'date-fns';
-import { v4 as uuidv4 } from 'uuid';
 import type { MainStackParamList } from '../../types/navigation';
-import type { Category, Transaction, Wallet, VaultType } from '../../types/models';
+import type { Category, Wallet, VaultType } from '../../types/models';
 import { useAuthStore } from '../../store/authStore';
 import { useThemeColors } from '../../hooks/useThemeColors';
 import { TransactionRepository } from '../../database/repositories/TransactionRepository';
@@ -28,19 +26,20 @@ import { AccountRepository } from '../../database/repositories/AccountRepository
 import { WalletRepository } from '../../database/repositories/WalletRepository';
 import { transferBetweenWallets, syncBalancesFromDatabase } from '../../services/walletTransferService';
 import { convertCurrency } from '../../services/currencyService';
+import { CURRENCIES } from '../../constants/currencies';
 import { formatCurrency } from '../../utils/currencyFormatter';
+import { roundMoney } from '../../utils/balanceCalculator';
 import { triggerHaptic } from '../../services/haptics/hapticFeedback';
 import { borderRadius } from '../../theme/spacing';
 import { ImagePickerButton } from '../../components/forms/ImagePickerButton';
-import { compressAndSaveImage } from '../../utils/imageStorage';
+import { DatePicker } from '../../components/forms/DatePicker';
+import { compressAndSaveImage, deleteImageAtPath, toImageUri } from '../../utils/imageStorage';
 import { useAutoCategorize } from '../../hooks/useAutoCategorize';
 import { createProposedCategory } from '../../services/ai/categorizationService';
 import { CATEGORIZATION_DEFAULTS, type NewCategoryProposal } from '../../types/categorization';
 
 type NavProp = StackNavigationProp<MainStackParamList, 'AddTransaction'>;
 type RouteProps = RouteProp<MainStackParamList, 'AddTransaction'>;
-
-const POPULAR_CURRENCIES = ['USD', 'EUR', 'GBP', 'CAD', 'AUD', 'JPY', 'JOD', 'SAR', 'AED', 'EGP'];
 
 export const AddTransactionScreen: React.FC = () => {
   const navigation = useNavigation<NavProp>();
@@ -61,7 +60,7 @@ export const AddTransactionScreen: React.FC = () => {
   const [toWalletId, setToWalletId] = useState<string>(route.params?.toWalletId || '');
   const [derivedBalances, setDerivedBalances] = useState<Record<string, number>>({});
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('');
-  const [date, setDate] = useState<number>(Date.now());
+  const [date, setDate] = useState<number>(route.params?.initialDate ?? Date.now());
   const [currency, setCurrency] = useState('USD');
   const [baseCurrency, setBaseCurrency] = useState('USD');
   const [exchangeRate, setExchangeRate] = useState<number>(1);
@@ -75,6 +74,7 @@ export const AddTransactionScreen: React.FC = () => {
   const [categories, setCategories] = useState<Category[]>([]);
   const [walletPickerTarget, setWalletPickerTarget] = useState<'single' | 'from' | 'to' | null>(null);
   const [currencyPickerVisible, setCurrencyPickerVisible] = useState(false);
+  const [currencySearch, setCurrencySearch] = useState('');
 
   // Laya auto-categorization (debounced on description)
   const categoryType: 'income' | 'expense' = type === 'income' ? 'income' : 'expense';
@@ -84,6 +84,9 @@ export const AddTransactionScreen: React.FC = () => {
   const manualCategoryRef = useRef(false);
   const categoriesRef = useRef<Category[]>([]);
   categoriesRef.current = categories;
+  const originalIsRecurringRef = useRef(false);
+  const originalImagePathsRef = useRef<string[]>([]);
+  const initialEditFxRef = useRef<{ amount: string; currency: string } | null>(null);
 
   useEffect(() => {
     if (type === 'transfer' || isEditMode) return undefined;
@@ -180,21 +183,37 @@ export const AddTransactionScreen: React.FC = () => {
             txRepo.getImages(editTransactionId),
           ]);
           if (txn) {
-            setType(txn.type === 'income' ? 'income' : 'expense');
-            setAmount(String(txn.originalAmount ?? txn.amount));
+            setType(txn.type);
+            const editAmountStr = String(txn.originalAmount ?? txn.amount);
+            const editCur = txn.currency || accCur;
+            initialEditFxRef.current = { amount: editAmountStr, currency: editCur };
+            originalIsRecurringRef.current = Boolean(txn.isRecurring);
+            setAmount(editAmountStr);
             setDescription(txn.description || '');
             setSelectedWalletId(txn.walletId || txn.vaultType || defaultWallet?.id || '');
             setSelectedCategoryId(txn.categoryId);
             setDate(txn.date);
-            setCurrency(txn.currency || accCur);
+            setCurrency(editCur);
             if (txn.exchangeRate) setExchangeRate(txn.exchangeRate);
-            if (txn.convertedAmount) setConvertedAmount(txn.convertedAmount);
-            if (storedImages.length > 0) setSelectedImageUris(storedImages);
-            else if (txn.images && txn.images.length > 0) setSelectedImageUris(txn.images);
-            else if (txn.imagePath) setSelectedImageUris([txn.imagePath]);
+            if (txn.convertedAmount !== undefined) setConvertedAmount(txn.convertedAmount);
+            const existingImgs =
+              storedImages.length > 0
+                ? storedImages
+                : txn.images && txn.images.length > 0
+                  ? txn.images
+                  : txn.imagePath
+                    ? [txn.imagePath]
+                    : [];
+            originalImagePathsRef.current = existingImgs;
+            setSelectedImageUris(existingImgs.map(toImageUri));
           }
-        } else if (route.params?.type) {
-          setType(route.params.type);
+        } else {
+          if (route.params?.initialDate) {
+            setDate(route.params.initialDate);
+          }
+          if (route.params?.type) {
+            setType(route.params.type);
+          }
         }
       } catch (err) {
         console.warn('[AddTransactionScreen] init error:', err);
@@ -205,39 +224,69 @@ export const AddTransactionScreen: React.FC = () => {
     init();
   }, [currentAccountId, currentUser, editTransactionId, route.params]);
 
-  // Recalculate currency conversion when amount or currency changes
+  // Recalculate currency conversion when amount or currency changes (preserving edit rate unless modified)
   useEffect(() => {
+    let cancelled = false;
+    const num = parseFloat(amount);
+
+    if (isNaN(num) || num <= 0 || currency === baseCurrency) {
+      setConvertedAmount(undefined);
+      setExchangeRate(1);
+      return;
+    }
+
+    if (
+      isEditMode &&
+      initialEditFxRef.current &&
+      amount === initialEditFxRef.current.amount &&
+      currency === initialEditFxRef.current.currency
+    ) {
+      return;
+    }
+
     const computeConversion = async () => {
-      const num = parseFloat(amount);
-      if (isNaN(num) || num <= 0 || currency === baseCurrency) {
-        setConvertedAmount(undefined);
-        setExchangeRate(1);
-        return;
-      }
       try {
         const res = await convertCurrency(num, currency, baseCurrency);
-        setConvertedAmount(res.convertedAmount);
-        setExchangeRate(res.exchangeRate);
+        if (!cancelled) {
+          setConvertedAmount(res.convertedAmount);
+          setExchangeRate(res.exchangeRate);
+        }
       } catch {
-        setConvertedAmount(undefined);
+        if (!cancelled) {
+          setConvertedAmount(undefined);
+        }
       }
     };
     computeConversion();
-  }, [amount, currency, baseCurrency]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [amount, currency, baseCurrency, isEditMode]);
 
   // Categories filtered by active type
   const filteredCategories = useMemo(() => {
+    if (type === 'transfer') return [];
     return categories.filter((c) => c.type === type);
   }, [categories, type]);
 
   // Preselect first category of that type if none selected or mismatched
   useEffect(() => {
+    if (type === 'transfer') return;
     const currentCat = categories.find((c) => c.id === selectedCategoryId);
     if (!currentCat || currentCat.type !== type) {
       const fallback = filteredCategories[0];
       if (fallback) setSelectedCategoryId(fallback.id);
     }
   }, [type, filteredCategories, categories, selectedCategoryId]);
+
+  const filteredCurrenciesList = useMemo(() => {
+    const q = currencySearch.trim().toLowerCase();
+    if (!q) return CURRENCIES;
+    return CURRENCIES.filter(
+      (c) => c.code.toLowerCase().includes(q) || c.name.toLowerCase().includes(q)
+    );
+  }, [currencySearch]);
 
   const selectedWallet = useMemo(() => {
     return wallets.find((w) => w.id === selectedWalletId);
@@ -264,8 +313,8 @@ export const AddTransactionScreen: React.FC = () => {
   const handleQuickPercent = (percent: number) => {
     triggerHaptic('selection');
     const available = Math.max(0, fromBalance);
-    const calculated = (available * percent).toFixed(2);
-    setAmount(calculated);
+    const calculated = roundMoney(available * percent);
+    setAmount(String(calculated));
   };
 
   const handleTypeSelect = (selectedType: 'expense' | 'income' | 'transfer') => {
@@ -353,25 +402,30 @@ export const AddTransactionScreen: React.FC = () => {
     try {
       setSaving(true);
       const txRepo = new TransactionRepository();
-      const txId = editTransactionId || uuidv4();
+      const isForeignCurrency = currency !== baseCurrency;
 
-      // Process attached images
-      let savedImagePaths: string[] = [];
-      for (let i = 0; i < selectedImageUris.length; i++) {
-        const uri = selectedImageUris[i];
-        if (uri.startsWith('http') || uri.startsWith('file://') || uri.startsWith('content://')) {
-          try {
-            const saved = await compressAndSaveImage(uri, `${txId}_${i}`);
-            savedImagePaths.push(saved.originalPath);
-          } catch {
-            savedImagePaths.push(uri);
-          }
+      let resolvedConvertedAmount = numAmount;
+      let resolvedExchangeRate = 1;
+      if (isForeignCurrency) {
+        if (convertedAmount !== undefined && Number.isFinite(convertedAmount)) {
+          resolvedConvertedAmount = convertedAmount;
+          resolvedExchangeRate = exchangeRate;
         } else {
-          savedImagePaths.push(uri);
+          try {
+            const fx = await convertCurrency(numAmount, currency, baseCurrency);
+            resolvedConvertedAmount = fx.convertedAmount;
+            resolvedExchangeRate = fx.exchangeRate;
+          } catch {
+            Alert.alert(
+              'Conversion Required',
+              `Unable to convert ${currency} to ${baseCurrency}. Please verify your connection or cached exchange rates.`
+            );
+            triggerHaptic('notificationError');
+            return;
+          }
         }
       }
 
-      const isForeignCurrency = currency !== baseCurrency;
       const txPayload = {
         accountId: currentAccountId,
         type,
@@ -383,24 +437,59 @@ export const AddTransactionScreen: React.FC = () => {
         walletId: selectedWalletId,
         currency,
         originalAmount: isForeignCurrency ? numAmount : (null as unknown as undefined),
-        exchangeRate: isForeignCurrency ? exchangeRate : (null as unknown as undefined),
-        convertedAmount: isForeignCurrency ? (convertedAmount ?? numAmount) : numAmount,
-        imagePath: savedImagePaths[0] || (null as unknown as undefined),
-        images: savedImagePaths,
-        isRecurring: false,
+        exchangeRate: isForeignCurrency ? resolvedExchangeRate : (null as unknown as undefined),
+        convertedAmount: isForeignCurrency ? resolvedConvertedAmount : numAmount,
+        isRecurring: isEditMode ? originalIsRecurringRef.current : false,
+      };
+
+      const saveAttachmentsForId = async (targetTxId: string): Promise<string[]> => {
+        const resultPaths: string[] = [];
+        for (let i = 0; i < selectedImageUris.length; i++) {
+          const uri = selectedImageUris[i];
+          const cleanPath = uri.replace(/^file:\/\//, '');
+          const isAlreadyStored = cleanPath.includes('transaction-images/');
+          if (isAlreadyStored) {
+            resultPaths.push(cleanPath);
+          } else if (uri.startsWith('http://') || uri.startsWith('https://')) {
+            resultPaths.push(uri);
+          } else {
+            try {
+              const saved = await compressAndSaveImage(uri, `${targetTxId}_${Date.now()}_${i}`);
+              resultPaths.push(saved.originalPath);
+            } catch {
+              resultPaths.push(cleanPath);
+            }
+          }
+        }
+        return resultPaths;
       };
 
       if (isEditMode && editTransactionId) {
-        await txRepo.update(editTransactionId, txPayload);
+        const savedImagePaths = await saveAttachmentsForId(editTransactionId);
+        await txRepo.update(editTransactionId, {
+          ...txPayload,
+          imagePath: savedImagePaths[0] || (null as unknown as undefined),
+        });
         await txRepo.deleteImages(editTransactionId);
         for (let i = 0; i < savedImagePaths.length; i++) {
           await txRepo.addImage(editTransactionId, savedImagePaths[i], i);
         }
+        for (const oldPath of originalImagePathsRef.current) {
+          const oldNormalized = oldPath.replace(/^file:\/\//, '');
+          if (!savedImagePaths.includes(oldNormalized) && !savedImagePaths.includes(oldPath)) {
+            await deleteImageAtPath(oldPath);
+          }
+        }
       } else {
         const created = await txRepo.create(txPayload);
-        if (created?.id) {
+        const savedId = created?.id;
+        if (savedId && selectedImageUris.length > 0) {
+          const savedImagePaths = await saveAttachmentsForId(savedId);
           for (let i = 0; i < savedImagePaths.length; i++) {
-            await txRepo.addImage(created.id, savedImagePaths[i], i);
+            await txRepo.addImage(savedId, savedImagePaths[i], i);
+          }
+          if (savedImagePaths[0]) {
+            await txRepo.update(savedId, { imagePath: savedImagePaths[0] });
           }
         }
       }
@@ -665,7 +754,7 @@ export const AddTransactionScreen: React.FC = () => {
                 },
               ]}
             >
-              <Text style={[styles.microLabel, { color: themeColors.textMuted, marginBottom: 8 }]}>
+              <Text style={[styles.microLabel, styles.labelSpaced, { color: themeColors.textMuted }]}>
                 TRANSFER AMOUNT ({baseCurrency})
               </Text>
 
@@ -720,7 +809,7 @@ export const AddTransactionScreen: React.FC = () => {
                 },
               ]}
             >
-              <Text style={[styles.microLabel, { color: themeColors.textMuted, marginBottom: 8 }]}>
+              <Text style={[styles.microLabel, styles.labelSpaced, { color: themeColors.textMuted }]}>
                 OPTIONAL NOTE
               </Text>
               <TextInput
@@ -797,7 +886,7 @@ export const AddTransactionScreen: React.FC = () => {
           {convertedAmount !== undefined && currency !== baseCurrency && (
             <View style={styles.dualCurrencyPreview}>
               <Text style={[styles.dualCurrencyText, { color: themeColors.textMuted }]}>
-                ≈ {formatCurrency(convertedAmount, baseCurrency)} ({baseCurrency})
+                ≈ {formatCurrency(convertedAmount, baseCurrency)}
               </Text>
             </View>
           )}
@@ -822,7 +911,7 @@ export const AddTransactionScreen: React.FC = () => {
                 name={selectedWallet?.icon || 'wallet-outline'}
                 size={14}
                 color={themeColors.text}
-                style={{ marginRight: 6 }}
+                style={styles.walletChipIcon}
               />
               <Text style={[styles.walletChipText, { color: themeColors.text }]}>
                 {selectedWallet?.name || 'Select Wallet'} ▾
@@ -913,9 +1002,9 @@ export const AddTransactionScreen: React.FC = () => {
                   <Text
                     style={[
                       styles.categoryName,
+                      isSelected ? styles.categoryNameSelected : styles.categoryNameDefault,
                       {
                         color: isSelected ? themeColors.text : themeColors.textMuted,
-                        fontWeight: isSelected ? '700' : '500',
                       },
                     ]}
                     numberOfLines={1}
@@ -938,7 +1027,7 @@ export const AddTransactionScreen: React.FC = () => {
             },
           ]}
         >
-          <Text style={[styles.microLabel, { color: themeColors.textMuted, marginBottom: 8 }]}>
+          <Text style={[styles.microLabel, styles.labelSpaced, { color: themeColors.textMuted }]}>
             DETAILS & RECEIPT
           </Text>
 
@@ -960,9 +1049,16 @@ export const AddTransactionScreen: React.FC = () => {
 
           {/* Date row */}
           <View style={styles.dateRow}>
-            <Text style={[styles.dateLabel, { color: themeColors.textMuted }]}>
-              DATE: {format(new Date(date), 'dd MMM yyyy')}
-            </Text>
+            <DatePicker
+              label="Date"
+              value={new Date(date)}
+              clearable={false}
+              onChange={(selected) => {
+                if (selected) {
+                  setDate(selected.getTime());
+                }
+              }}
+            />
           </View>
 
           {/* Receipt Attachment */}
@@ -1037,7 +1133,7 @@ export const AddTransactionScreen: React.FC = () => {
               </TouchableOpacity>
             </View>
 
-            <ScrollView style={{ maxHeight: 320 }}>
+            <ScrollView style={styles.pickerScroll}>
               {wallets.map((w) => {
                 const currentSelected =
                   walletPickerTarget === 'from'
@@ -1072,7 +1168,7 @@ export const AddTransactionScreen: React.FC = () => {
                         name={w.icon || 'wallet-outline'}
                         size={18}
                         color={themeColors.text}
-                        style={{ marginRight: 10 }}
+                        style={styles.pickerWalletIcon}
                       />
                       <View>
                         <Text style={[styles.pickerName, { color: themeColors.text }]}>
@@ -1099,14 +1195,21 @@ export const AddTransactionScreen: React.FC = () => {
         visible={currencyPickerVisible}
         transparent
         animationType="fade"
-        onRequestClose={() => setCurrencyPickerVisible(false)}
+        onRequestClose={() => {
+          setCurrencyPickerVisible(false);
+          setCurrencySearch('');
+        }}
       >
         <TouchableOpacity
           activeOpacity={1}
-          onPress={() => setCurrencyPickerVisible(false)}
+          onPress={() => {
+            setCurrencyPickerVisible(false);
+            setCurrencySearch('');
+          }}
           style={styles.modalBackdrop}
         >
-          <View
+          <TouchableOpacity
+            activeOpacity={1}
             style={[
               styles.modalSheet,
               {
@@ -1119,31 +1222,66 @@ export const AddTransactionScreen: React.FC = () => {
               <Text style={[styles.sheetTitle, { color: themeColors.text }]}>
                 SELECT CURRENCY
               </Text>
-              <TouchableOpacity onPress={() => setCurrencyPickerVisible(false)}>
+              <TouchableOpacity
+                onPress={() => {
+                  setCurrencyPickerVisible(false);
+                  setCurrencySearch('');
+                }}
+              >
                 <MaterialCommunityIcons name="close" size={20} color={themeColors.textMuted} />
               </TouchableOpacity>
             </View>
 
-            <ScrollView style={{ maxHeight: 320 }}>
-              {POPULAR_CURRENCIES.map((code) => {
-                const isSelected = currency === code;
+            <View
+              style={[
+                styles.currencySearchContainer,
+                {
+                  borderBottomColor: themeColors.hairline,
+                  backgroundColor: themeColors.background,
+                },
+              ]}
+            >
+              <MaterialCommunityIcons name="magnify" size={16} color={themeColors.textMuted} />
+              <TextInput
+                value={currencySearch}
+                onChangeText={setCurrencySearch}
+                placeholder="Search currency code or name..."
+                placeholderTextColor={themeColors.textMuted}
+                style={[styles.currencySearchInput, { color: themeColors.text }]}
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+            </View>
+
+            <ScrollView style={styles.pickerScroll} keyboardShouldPersistTaps="handled">
+              {filteredCurrenciesList.map((curr) => {
+                const isSelected = currency === curr.code;
                 return (
                   <TouchableOpacity
-                    key={code}
+                    key={curr.code}
                     activeOpacity={0.7}
                     onPress={() => {
                       triggerHaptic('selection');
-                      setCurrency(code);
+                      setCurrency(curr.code);
                       setCurrencyPickerVisible(false);
+                      setCurrencySearch('');
                     }}
                     style={[
                       styles.pickerRow,
                       { borderBottomColor: themeColors.hairline },
                     ]}
                   >
-                    <Text style={[styles.pickerName, { color: themeColors.text }]}>
-                      {code}
-                    </Text>
+                    <View style={styles.currencyRowInfo}>
+                      <Text style={[styles.pickerName, { color: themeColors.text }]}>
+                        {curr.code}
+                      </Text>
+                      <Text
+                        style={[styles.currencySubName, { color: themeColors.textMuted }]}
+                        numberOfLines={1}
+                      >
+                        {curr.name}
+                      </Text>
+                    </View>
                     {isSelected && (
                       <MaterialCommunityIcons name="check" size={18} color={themeColors.text} />
                     )}
@@ -1151,7 +1289,7 @@ export const AddTransactionScreen: React.FC = () => {
                 );
               })}
             </ScrollView>
-          </View>
+          </TouchableOpacity>
         </TouchableOpacity>
       </Modal>
     </KeyboardAvoidingView>
@@ -1519,5 +1657,44 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 13,
+  },
+  labelSpaced: {
+    marginBottom: 8,
+  },
+  walletChipIcon: {
+    marginRight: 6,
+  },
+  categoryNameSelected: {
+    fontWeight: '700',
+  },
+  categoryNameDefault: {
+    fontWeight: '500',
+  },
+  pickerScroll: {
+    maxHeight: 320,
+  },
+  pickerWalletIcon: {
+    marginRight: 10,
+  },
+  currencySearchContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderBottomWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    gap: 8,
+  },
+  currencySearchInput: {
+    flex: 1,
+    fontSize: 13,
+    paddingVertical: 4,
+  },
+  currencyRowInfo: {
+    flex: 1,
+    marginRight: 12,
+  },
+  currencySubName: {
+    fontSize: 11,
+    marginTop: 2,
   },
 });

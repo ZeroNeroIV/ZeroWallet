@@ -1,5 +1,5 @@
 // Simplizum Activity Ledger — Chronological Timeline with Razor-Thin Hairlines & Instant Floating Filter Rail
-import React, { useState, useCallback, useMemo } from 'react';
+import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import {
   View,
   Text,
@@ -9,15 +9,14 @@ import {
   ScrollView,
   TextInput,
   ActivityIndicator,
-  Alert,
   Platform,
 } from 'react-native';
-import { useNavigation, useFocusEffect } from '@react-navigation/native';
+import { useNavigation, useFocusEffect, useRoute, type RouteProp } from '@react-navigation/native';
 import type { StackNavigationProp } from '@react-navigation/stack';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { format, isToday, isYesterday, subDays, startOfMonth } from 'date-fns';
 import type { MainStackParamList } from '../../types/navigation';
-import type { Transaction, Category, Wallet } from '../../types/models';
+import type { Transaction, Category } from '../../types/models';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuthStore } from '../../store/authStore';
 import { useAccountStore } from '../../store/accountStore';
@@ -33,6 +32,7 @@ import { QuickAddSheet, type QuickAddAction } from '../../components/navigation/
 import { borderRadius } from '../../theme/spacing';
 
 type Nav = StackNavigationProp<MainStackParamList, 'TransactionHistory'>;
+type Route = RouteProp<MainStackParamList, 'TransactionHistory'>;
 
 interface TransactionWithCategory extends Transaction {
   category?: Category;
@@ -45,6 +45,7 @@ type DateFilter = 'all' | '30days' | 'thisMonth';
 
 export const TransactionHistoryScreen: React.FC = () => {
   const navigation = useNavigation<Nav>();
+  const route = useRoute<Route>();
   const insets = useSafeAreaInsets();
   const { currentAccountId, currentUser } = useAuthStore();
   const dataRevision = useAccountStore((s) => s.dataRevision);
@@ -53,11 +54,23 @@ export const TransactionHistoryScreen: React.FC = () => {
   const toggleBalanceHidden = useUIStore((s) => s.toggleBalanceHidden);
 
   const [transactions, setTransactions] = useState<TransactionWithCategory[]>([]);
-  const [wallets, setWallets] = useState<Wallet[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [accountCurrency, setAccountCurrency] = useState('USD');
   const [showQuickAdd, setShowQuickAdd] = useState(false);
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(
+    route.params?.categoryId || null
+  );
+  const [selectedCategoryName, setSelectedCategoryName] = useState<string | null>(
+    route.params?.categoryName || null
+  );
+
+  useEffect(() => {
+    if (route.params?.categoryId !== undefined) {
+      setSelectedCategoryId(route.params.categoryId || null);
+      setSelectedCategoryName(route.params.categoryName || null);
+    }
+  }, [route.params?.categoryId, route.params?.categoryName]);
 
   const handleQuickAdd = useCallback(
     (action: QuickAddAction) => {
@@ -76,7 +89,6 @@ export const TransactionHistoryScreen: React.FC = () => {
   // Filters
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
-  const [selectedWalletId, setSelectedWalletId] = useState<string>('all');
   const [dateFilter, setDateFilter] = useState<DateFilter>('all');
 
   const loadData = useCallback(async () => {
@@ -95,7 +107,6 @@ export const TransactionHistoryScreen: React.FC = () => {
       ]);
 
       if (acc?.currency) setAccountCurrency(acc.currency);
-      setWallets(walletList);
 
       const catMap = new Map<string, Category>();
       cats.forEach((c) => catMap.set(c.id, c));
@@ -116,7 +127,11 @@ export const TransactionHistoryScreen: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [currentAccountId, currentUser, dataRevision]);
+  }, [currentAccountId, currentUser]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData, dataRevision]);
 
   useFocusEffect(
     useCallback(() => {
@@ -133,7 +148,6 @@ export const TransactionHistoryScreen: React.FC = () => {
   // Filter pipeline
   const filteredTransactions = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    const now = Date.now();
     const thirtyDaysAgo = subDays(new Date(), 30).getTime();
     const startOfCurrentMonth = startOfMonth(new Date()).getTime();
 
@@ -146,13 +160,9 @@ export const TransactionHistoryScreen: React.FC = () => {
         if (typeFilter === 'income' && (t.type !== 'income' || isTransfer)) return false;
       }
 
-      // Wallet filter
-      if (selectedWalletId !== 'all') {
-        const effectiveWallet = t.walletId || t.vaultType || 'main';
-        const affectsWallet =
-          effectiveWallet === selectedWalletId ||
-          (t.type === 'transfer' && t.destinationWalletId === selectedWalletId);
-        if (!affectsWallet) return false;
+      // Category filter
+      if (selectedCategoryId && t.categoryId !== selectedCategoryId) {
+        return false;
       }
 
       // Date filter
@@ -171,7 +181,7 @@ export const TransactionHistoryScreen: React.FC = () => {
 
       return true;
     });
-  }, [transactions, searchQuery, typeFilter, selectedWalletId, dateFilter]);
+  }, [transactions, searchQuery, typeFilter, selectedCategoryId, dateFilter]);
 
   // Aggregate stats for filtered items
   const stats = useMemo(() => {
@@ -460,6 +470,38 @@ export const TransactionHistoryScreen: React.FC = () => {
               </TouchableOpacity>
             );
           })}
+
+          {selectedCategoryId && (
+            <>
+              <View style={[styles.chipDivider, { backgroundColor: themeColors.hairline }]} />
+              <TouchableOpacity
+                activeOpacity={0.7}
+                delayPressIn={0}
+                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                onPress={() => {
+                  triggerHaptic('selection');
+                  setSelectedCategoryId(null);
+                  setSelectedCategoryName(null);
+                }}
+                style={[
+                  styles.chip,
+                  {
+                    borderColor: themeColors.text,
+                    backgroundColor: themeColors.text,
+                  },
+                ]}
+              >
+                <Text style={[styles.chipText, { color: themeColors.background }]}>
+                  {(
+                    selectedCategoryName ||
+                    transactions.find((t) => t.categoryId === selectedCategoryId)?.category?.name ||
+                    'CATEGORY'
+                  ).toUpperCase()}{' '}
+                  ✕
+                </Text>
+              </TouchableOpacity>
+            </>
+          )}
         </ScrollView>
       </View>
 
@@ -594,8 +636,8 @@ export const TransactionHistoryScreen: React.FC = () => {
                       }}
                       style={[
                         styles.txItemRow,
+                        !isLast && styles.txItemRowDivider,
                         !isLast && {
-                          borderBottomWidth: 1,
                           borderBottomColor: themeColors.hairline,
                         },
                       ]}
@@ -631,10 +673,13 @@ export const TransactionHistoryScreen: React.FC = () => {
                         </Text>
                         <View style={styles.txSubRow}>
                           <Text style={[styles.txWalletTag, { color: themeColors.textMuted }]}>
-                            {tx.walletName || 'Wallet'}
-                            {isTransfer && tx.destinationWalletName
-                              ? ` → ${tx.destinationWalletName}`
-                              : ''}
+                            {isTransfer && isIncome && tx.destinationWalletName
+                              ? `${tx.destinationWalletName} → ${tx.walletName || 'Wallet'}`
+                              : `${tx.walletName || 'Wallet'}${
+                                  isTransfer && tx.destinationWalletName
+                                    ? ` → ${tx.destinationWalletName}`
+                                    : ''
+                                }`}
                           </Text>
                           {tx.isRecurring && (
                             <View
@@ -853,6 +898,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 14,
     paddingVertical: 12,
+  },
+  txItemRowDivider: {
+    borderBottomWidth: 1,
   },
   categoryBadge: {
     width: 32,

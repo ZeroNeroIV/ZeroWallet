@@ -10,16 +10,17 @@ import {
 import { Swipeable } from 'react-native-gesture-handler';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { CategoryIcon } from './CategoryIcon';
-import { spacing, borderRadius } from '../../theme/spacing';
+import { spacing } from '../../theme/spacing';
 import { typography } from '../../theme/typography';
 import { Transaction, Category } from '../../types/models';
 import { lightHaptic, heavyHaptic, mediumHaptic } from '../../services/haptics/hapticFeedback';
 import { useThemeColors } from '../../hooks/useThemeColors';
 import { formatCurrency } from '../../constants/currencies';
+import { walletShortName } from '../../utils/wallets';
 
 interface TransactionItemProps {
   transaction: Transaction;
-  category: Category;
+  category?: Category | null;
   onPress: () => void;
   onEdit: () => void;
   onDelete: () => void;
@@ -39,11 +40,14 @@ export const TransactionItem: React.FC<TransactionItemProps> = ({
   const themeColors = useThemeColors();
   const styles = useMemo(() => createStyles(themeColors), [themeColors]);
 
+  const isTransfer =
+    transaction.type === 'transfer' || Boolean(transaction.destinationWalletId);
+
   const formattedAmount = useMemo(() => {
-    const amt = transaction.convertedAmount || transaction.amount;
-    const sign = transaction.type === 'income' ? '+' : '-';
+    const amt = transaction.convertedAmount ?? transaction.amount;
+    const sign = isTransfer ? '⇄ ' : transaction.type === 'income' ? '+' : '-';
     return `${sign}${formatCurrency(amt, accountCurrency)}`;
-  }, [transaction, accountCurrency]);
+  }, [transaction, accountCurrency, isTransfer]);
 
   const formattedDate = useMemo(() => {
     const date = new Date(transaction.date);
@@ -62,7 +66,7 @@ export const TransactionItem: React.FC<TransactionItemProps> = ({
     mediumHaptic();
     Alert.alert(
       'Transaction Actions',
-      `${category.name} • ${formattedAmount}`,
+      `${category?.name || (isTransfer ? 'Transfer' : 'Transaction')} • ${formattedAmount}`,
       [
         {
           text: 'View Details',
@@ -172,20 +176,9 @@ export const TransactionItem: React.FC<TransactionItemProps> = ({
   );
 
   const vaultLabel = useMemo(() => {
-    switch (transaction.vaultType) {
-      case 'savings':
-        return 'Savings';
-      case 'held':
-        return 'Held';
-      case 'card':
-        return 'Card';
-      case 'physical':
-        return 'Cash';
-      case 'main':
-      default:
-        return 'Main';
-    }
-  }, [transaction.vaultType]);
+    const key = transaction.walletId || transaction.vaultType || 'main';
+    return walletShortName(key as any) || key;
+  }, [transaction.walletId, transaction.vaultType]);
 
   return (
     <Swipeable
@@ -208,14 +201,23 @@ export const TransactionItem: React.FC<TransactionItemProps> = ({
           delayLongPress={500}
           activeOpacity={0.92}
         >
-          <View style={[styles.iconWrapper, { backgroundColor: `${category.color || themeColors.primary}18` }]}>
-            <CategoryIcon icon={category.icon} color={category.color} size="medium" />
+          <View
+            style={[
+              styles.iconWrapper,
+              { backgroundColor: `${category?.color || themeColors.primary}18` },
+            ]}
+          >
+            <CategoryIcon
+              icon={category?.icon || (isTransfer ? 'swap-horizontal' : 'tag-outline')}
+              color={category?.color || themeColors.primary}
+              size="medium"
+            />
           </View>
 
           <View style={styles.details}>
             <View style={styles.titleRow}>
               <Text style={styles.categoryName} numberOfLines={1}>
-                {category.name}
+                {category?.name || (isTransfer ? 'Transfer' : 'Uncategorized')}
               </Text>
               <View style={styles.vaultBadge}>
                 <Text style={styles.vaultBadgeText}>{vaultLabel}</Text>

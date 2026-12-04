@@ -16,7 +16,6 @@ describe('Transaction Reactivity & Derived Metrics', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     useAccountStore.setState({
-      accounts: [],
       currentAccountId: 'acc-1',
       balances: {},
       dataRevision: 0,
@@ -171,8 +170,8 @@ describe('Transaction Reactivity & Derived Metrics', () => {
         if (sql.includes('SELECT * FROM transactions WHERE id = ?')) {
           return [goalTxRow] as any;
         }
-        if (sql.includes('SELECT id, current_amount, target_amount FROM goals')) {
-          return [{ id: 'goal-1', current_amount: 450, target_amount: 1000 }] as any;
+        if (sql.includes('FROM goals WHERE account_id = ?')) {
+          return [{ id: 'goal-1', current_amount: 450, target_amount: 1000, is_completed: 0, completed_at: null }] as any;
         }
         if (sql.includes('SELECT * FROM transactions WHERE account_id = ?')) {
           return [] as any;

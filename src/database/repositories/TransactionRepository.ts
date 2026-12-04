@@ -4,7 +4,7 @@ import { executeSql } from '../index';
 import { BaseRepository } from '../BaseRepository';
 import type { Transaction, TransactionInput } from '../../types/models';
 import type { FieldMapping } from '../types';
-import { deleteTransactionImage } from '../../utils/imageStorage';
+import { deleteTransactionImage, deleteImageAtPath } from '../../utils/imageStorage';
 import { calculateVaultBalances } from '../../utils/balanceCalculator';
 import { useAccountStore } from '../../store/accountStore';
 
@@ -34,18 +34,25 @@ export class TransactionRepository extends BaseRepository<Transaction, Transacti
 
   protected mapRow(row: Record<string, unknown>): Transaction {
     const effectiveWallet = ((row.wallet_id as string) || (row.vault_type as string) || 'main') as Transaction['vaultType'];
+    const rawRecurring = row.is_recurring;
+    const isRecurring =
+      rawRecurring === 1 ||
+      rawRecurring === true ||
+      rawRecurring === '1' ||
+      String(rawRecurring).toLowerCase() === 'true';
+
     return {
       id: row.id as string,
       accountId: row.account_id as string,
       type: row.type as Transaction['type'],
-      amount: row.amount as number,
+      amount: Number(row.amount ?? 0) || 0,
       categoryId: row.category_id as string,
-      description: row.description as string,
-      date: row.date as number,
+      description: (row.description as string) || '',
+      date: Number(row.date ?? 0) || 0,
       vaultType: effectiveWallet,
       walletId: effectiveWallet,
       destinationWalletId: (row.destination_wallet_id as string) || undefined,
-      isRecurring: (row.is_recurring as number) === 1,
+      isRecurring,
       recurringExpenseId: row.recurring_expense_id as string | undefined,
       subscriptionId: row.subscription_id as string | undefined,
       imagePath: row.image_path as string | undefined,
@@ -53,8 +60,8 @@ export class TransactionRepository extends BaseRepository<Transaction, Transacti
       originalAmount: row.original_amount as number | undefined,
       exchangeRate: row.exchange_rate as number | undefined,
       convertedAmount: row.converted_amount as number | undefined,
-      createdAt: row.created_at as number,
-      updatedAt: row.updated_at as number,
+      createdAt: Number(row.created_at ?? 0) || 0,
+      updatedAt: Number(row.updated_at ?? 0) || 0,
     };
   }
 
@@ -63,7 +70,7 @@ export class TransactionRepository extends BaseRepository<Transaction, Transacti
       if (accountId) {
         const allTxs = await this.findByAccount(accountId);
         const recalculated = calculateVaultBalances(allTxs);
-        useAccountStore.getState().updateBalance(accountId, recalculated);
+        useAccountStore.getState().replaceBalance(accountId, recalculated);
       }
     } catch {
       // Non-fatal in isolated unit tests
@@ -116,8 +123,10 @@ export class TransactionRepository extends BaseRepository<Transaction, Transacti
           id: string;
           current_amount: number;
           target_amount: number | null;
+          is_completed: number;
+          completed_at: number | null;
         }>(
-          'SELECT id, current_amount, target_amount FROM goals WHERE account_id = ? AND name = ? LIMIT 1',
+          'SELECT id, current_amount, target_amount, is_completed, completed_at FROM goals WHERE account_id = ? AND name = ? LIMIT 1',
           [tx.accountId, goalName],
         );
         if (goals[0]) {
@@ -126,11 +135,22 @@ export class TransactionRepository extends BaseRepository<Transaction, Transacti
             0,
             Math.round(((Number(g.current_amount) || 0) + deltaAmount) * 1000) / 1000,
           );
-          const isCompleted =
-            g.target_amount && g.target_amount > 0 && newCurrent >= g.target_amount ? 1 : 0;
+          const hasTarget = Boolean(g.target_amount && g.target_amount > 0);
+          const isCompleted = hasTarget
+            ? newCurrent >= g.target_amount!
+              ? 1
+              : 0
+            : g.is_completed === 1
+              ? 1
+              : 0;
+          const completedAt = hasTarget
+            ? isCompleted
+              ? g.completed_at || Date.now()
+              : null
+            : g.completed_at ?? null;
           await executeSql(
             'UPDATE goals SET current_amount = ?, is_completed = ?, completed_at = ?, updated_at = ? WHERE id = ?',
-            [newCurrent, isCompleted, isCompleted ? Date.now() : null, Date.now(), g.id],
+            [newCurrent, isCompleted, completedAt, Date.now(), g.id],
           );
         }
       }
@@ -140,14 +160,25 @@ export class TransactionRepository extends BaseRepository<Transaction, Transacti
         tx.description.match(/^(?:Repaid loan from|Received debt repayment from)\s+(.+)$/);
       if (debtMatch?.[1]) {
         const personName = debtMatch[1].trim();
-        const debts = await executeSql<{
+        const expectedDebtType = tx.type === 'expense' ? 'borrowed' : 'lent';
+        let debts = await executeSql<{
           id: string;
           amount: number;
           amount_paid: number;
         }>(
-          'SELECT id, amount, amount_paid FROM debts WHERE account_id = ? AND person_name = ? LIMIT 1',
-          [tx.accountId, personName],
+          'SELECT id, amount, amount_paid FROM debts WHERE account_id = ? AND person_name = ? AND type = ? LIMIT 1',
+          [tx.accountId, personName, expectedDebtType],
         );
+        if (debts.length === 0) {
+          debts = await executeSql<{
+            id: string;
+            amount: number;
+            amount_paid: number;
+          }>(
+            'SELECT id, amount, amount_paid FROM debts WHERE account_id = ? AND person_name = ? LIMIT 1',
+            [tx.accountId, personName],
+          );
+        }
         if (debts[0]) {
           const d = debts[0];
           const newPaid = Math.max(
@@ -191,10 +222,14 @@ export class TransactionRepository extends BaseRepository<Transaction, Transacti
     }
 
     if (updates.amount !== undefined && updates.convertedAmount === undefined) {
+      const currencyUnchanged =
+        updates.currency === undefined || updates.currency === existing?.currency;
       const rate =
         updates.exchangeRate !== undefined
           ? updates.exchangeRate
-          : existing?.exchangeRate;
+          : currencyUnchanged
+            ? existing?.exchangeRate
+            : undefined;
       normalized.convertedAmount =
         rate && rate > 0 && rate !== 1 ? updates.amount * rate : updates.amount;
     }
@@ -212,6 +247,12 @@ export class TransactionRepository extends BaseRepository<Transaction, Transacti
             pairUpdates.convertedAmount = normalized.convertedAmount;
           }
           if (normalized.date !== undefined) pairUpdates.date = normalized.date;
+          if (
+            typeof normalized.walletId === 'string' &&
+            normalized.walletId !== (existing.walletId || existing.vaultType)
+          ) {
+            pairUpdates.destinationWalletId = normalized.walletId;
+          }
           if (Object.keys(pairUpdates).length > 0) {
             await super.update(counterpartId, pairUpdates as Partial<Transaction>);
           }
@@ -305,11 +346,21 @@ export class TransactionRepository extends BaseRepository<Transaction, Transacti
       counterpartId = await this.findTransferCounterpartId(existing);
     }
 
+    const existingPaths = new Set<string>(existing?.images || []);
+    if (existing?.imagePath) existingPaths.add(existing.imagePath);
+    for (const p of existingPaths) {
+      await deleteImageAtPath(p);
+    }
+
     await this.deleteImages(id);
     await deleteTransactionImage(id);
     await executeSql('DELETE FROM transactions WHERE id = ?', [id]);
 
     if (counterpartId) {
+      const pairImages = await this.getImages(counterpartId);
+      for (const p of pairImages) {
+        await deleteImageAtPath(p);
+      }
       await this.deleteImages(counterpartId);
       await deleteTransactionImage(counterpartId);
       await executeSql('DELETE FROM transactions WHERE id = ?', [counterpartId]);
@@ -406,17 +457,23 @@ export class TransactionRepository extends BaseRepository<Transaction, Transacti
   }
 
   async existsBySubscriptionAndDate(subscriptionId: string, date: number): Promise<boolean> {
+    const d = new Date(date);
+    const startOfDayMs = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0).getTime();
+    const endOfDayMs = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59, 999).getTime();
     const rows = await executeSql<{ count: number }>(
-      "SELECT COUNT(*) as count FROM transactions WHERE subscription_id = ? AND date >= ? AND date < ?",
-      [subscriptionId, date, date + 24 * 60 * 60 * 1000],
+      'SELECT COUNT(*) as count FROM transactions WHERE subscription_id = ? AND date >= ? AND date <= ?',
+      [subscriptionId, startOfDayMs, endOfDayMs],
     );
     return (rows[0]?.count ?? 0) > 0;
   }
 
   async existsByRecurringExpenseAndDate(recurringExpenseId: string, date: number): Promise<boolean> {
+    const d = new Date(date);
+    const startOfDayMs = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0).getTime();
+    const endOfDayMs = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59, 999).getTime();
     const rows = await executeSql<{ count: number }>(
-      "SELECT COUNT(*) as count FROM transactions WHERE recurring_expense_id = ? AND date >= ? AND date < ?",
-      [recurringExpenseId, date, date + 24 * 60 * 60 * 1000],
+      'SELECT COUNT(*) as count FROM transactions WHERE recurring_expense_id = ? AND date >= ? AND date <= ?',
+      [recurringExpenseId, startOfDayMs, endOfDayMs],
     );
     return (rows[0]?.count ?? 0) > 0;
   }

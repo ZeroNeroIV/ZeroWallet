@@ -83,11 +83,16 @@ jest.mock('@react-native-clipboard/clipboard', () => ({
 
 jest.mock('react-native-fs', () => ({
   DocumentDirectoryPath: '/mock/docs',
+  CachesDirectoryPath: '/mock/cache',
   writeFile: jest.fn().mockResolvedValue(true),
   readFile: jest.fn().mockResolvedValue(''),
   unlink: jest.fn().mockResolvedValue(true),
   exists: jest.fn().mockResolvedValue(true),
   mkdir: jest.fn().mockResolvedValue(true),
+  moveFile: jest.fn().mockResolvedValue(undefined),
+  copyFile: jest.fn().mockResolvedValue(undefined),
+  readDir: jest.fn().mockResolvedValue([]),
+  stat: jest.fn().mockResolvedValue({ size: 0 }),
 }));
 
 jest.mock('react-native-biometrics', () => {
@@ -117,6 +122,7 @@ jest.mock('react-native-reanimated', () => {
     withRepeat: (anim) => anim,
     withSequence: (...anims) => anims[anims.length - 1],
     withDelay: (delay, anim) => anim,
+    cancelAnimation: jest.fn(),
     runOnJS: (fn) => fn,
     runOnUI: (fn) => fn,
     Easing: {
@@ -135,6 +141,7 @@ jest.mock('react-native-mmkv', () => ({
     contains: jest.fn(),
     set: jest.fn(),
     delete: jest.fn(),
+    remove: jest.fn(),
     clearAll: jest.fn(),
   }),
 }));
@@ -157,11 +164,30 @@ jest.mock('@react-native-firebase/messaging', () => () => ({
   getToken: jest.fn(() => Promise.resolve('test-token')),
 }));
 
-jest.mock('@notifee/react-native', () => ({
-  createChannel: jest.fn(),
-  displayNotification: jest.fn(),
-  AndroidImportance: { HIGH: 4 },
-}));
+jest.mock('@notifee/react-native', () => {
+  const notifeeMock = {
+    createChannel: jest.fn().mockResolvedValue('default'),
+    displayNotification: jest.fn().mockResolvedValue(undefined),
+    createTriggerNotification: jest.fn().mockResolvedValue(undefined),
+    cancelNotification: jest.fn().mockResolvedValue(undefined),
+    cancelTriggerNotifications: jest.fn().mockResolvedValue(undefined),
+    getTriggerNotificationIds: jest.fn().mockResolvedValue([]),
+    requestPermission: jest.fn().mockResolvedValue({ authorizationStatus: 1 }),
+    getNotificationSettings: jest.fn().mockResolvedValue({ authorizationStatus: 1 }),
+    onForegroundEvent: jest.fn(() => jest.fn()),
+    onBackgroundEvent: jest.fn(),
+    AndroidImportance: { NONE: 0, MIN: 1, LOW: 2, DEFAULT: 3, HIGH: 4 },
+    TriggerType: { TIMESTAMP: 0, INTERVAL: 1 },
+    AuthorizationStatus: { NOT_DETERMINED: -1, DENIED: 0, AUTHORIZED: 1, PROVISIONAL: 2 },
+    EventType: { UNKNOWN: -1, DISMISSED: 0, PRESS: 1, ACTION_PRESS: 2, DELIVERED: 3 },
+    RepeatFrequency: { NONE: -1, HOURLY: 0, DAILY: 1, WEEKLY: 2 },
+  };
+  return {
+    __esModule: true,
+    default: notifeeMock,
+    ...notifeeMock,
+  };
+});
 
 jest.mock('@shopify/flash-list', () => {
   const { View } = require('react-native');

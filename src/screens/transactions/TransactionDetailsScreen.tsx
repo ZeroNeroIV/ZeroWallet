@@ -1,5 +1,5 @@
 // Simplizum Transaction Details — Architectural Specification View with Dual Currency & Image Viewer
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
@@ -24,6 +24,7 @@ import { WalletRepository } from '../../database/repositories/WalletRepository';
 import { AccountRepository } from '../../database/repositories/AccountRepository';
 import { syncBalancesFromDatabase } from '../../services/walletTransferService';
 import { formatCurrency } from '../../utils/currencyFormatter';
+import { toImageUri } from '../../utils/imageStorage';
 import { triggerHaptic } from '../../services/haptics/hapticFeedback';
 import { borderRadius } from '../../theme/spacing';
 import { ImageViewer } from '../../components/common/ImageViewer';
@@ -127,10 +128,11 @@ export const TransactionDetailsScreen: React.FC = () => {
 
   const images = useMemo(() => {
     if (transaction?.images && transaction.images.length > 0) {
-      return transaction.images;
+      return transaction.images.map(toImageUri).filter(Boolean);
     }
     if (transaction?.imagePath) {
-      return [transaction.imagePath];
+      const normalized = toImageUri(transaction.imagePath);
+      return normalized ? [normalized] : [];
     }
     return [];
   }, [transaction]);
@@ -150,6 +152,13 @@ export const TransactionDetailsScreen: React.FC = () => {
   const baseAmount = transaction.convertedAmount ?? transaction.amount;
   const hasForeignCurrency =
     transaction.currency && transaction.currency !== accountCurrency && transaction.originalAmount;
+
+  const isIncomingTransferLeg = isTransfer && isIncome;
+  const displaySourceWallet = isIncomingTransferLeg ? destinationWallet : wallet;
+  const displayDestinationWallet = isIncomingTransferLeg ? wallet : destinationWallet;
+  const displaySourceFallback = isIncomingTransferLeg
+    ? transaction.destinationWalletId
+    : transaction.walletId || transaction.vaultType;
 
   return (
     <View style={[styles.root, { backgroundColor: themeColors.background }]}>
@@ -251,7 +260,7 @@ export const TransactionDetailsScreen: React.FC = () => {
                   name={category.icon}
                   size={16}
                   color={themeColors.text}
-                  style={{ marginRight: 6 }}
+                  style={styles.iconSpacingSm}
                 />
               )}
               <Text style={[styles.specValue, { color: themeColors.text }]}>
@@ -267,32 +276,32 @@ export const TransactionDetailsScreen: React.FC = () => {
             </Text>
             <View style={styles.categoryValueRow}>
               <MaterialCommunityIcons
-                name={wallet?.icon || 'wallet-outline'}
+                name={displaySourceWallet?.icon || 'wallet-outline'}
                 size={16}
                 color={themeColors.text}
-                style={{ marginRight: 6 }}
+                style={styles.iconSpacingSm}
               />
               <Text style={[styles.specValue, { color: themeColors.text }]}>
-                {wallet?.name || transaction.walletId || transaction.vaultType}
+                {displaySourceWallet?.name || displaySourceFallback}
               </Text>
             </View>
           </View>
 
           {/* Row: Destination Wallet (If transfer) */}
-          {isTransfer && destinationWallet && (
+          {isTransfer && displayDestinationWallet && (
             <View style={[styles.specRow, { borderBottomColor: themeColors.hairline }]}>
               <Text style={[styles.specLabel, { color: themeColors.textMuted }]}>
                 DESTINATION WALLET
               </Text>
               <View style={styles.categoryValueRow}>
                 <MaterialCommunityIcons
-                  name={destinationWallet.icon || 'wallet-outline'}
+                  name={displayDestinationWallet.icon || 'wallet-outline'}
                   size={16}
                   color={themeColors.text}
-                  style={{ marginRight: 6 }}
+                  style={styles.iconSpacingSm}
                 />
                 <Text style={[styles.specValue, { color: themeColors.text }]}>
-                  {destinationWallet.name}
+                  {displayDestinationWallet.name}
                 </Text>
               </View>
             </View>
@@ -369,7 +378,7 @@ export const TransactionDetailsScreen: React.FC = () => {
               name="pencil-outline"
               size={16}
               color={themeColors.text}
-              style={{ marginRight: 8 }}
+              style={styles.iconSpacingMd}
             />
             <Text style={[styles.actionBtnText, { color: themeColors.text }]}>
               EDIT ENTRY
@@ -394,7 +403,7 @@ export const TransactionDetailsScreen: React.FC = () => {
               name="trash-can-outline"
               size={16}
               color={themeColors.error}
-              style={{ marginRight: 8 }}
+              style={styles.iconSpacingMd}
             />
             <Text style={[styles.actionBtnText, { color: themeColors.error }]}>
               DELETE ENTRY
@@ -419,6 +428,12 @@ export const TransactionDetailsScreen: React.FC = () => {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
+  },
+  iconSpacingSm: {
+    marginRight: 6,
+  },
+  iconSpacingMd: {
+    marginRight: 8,
   },
   center: {
     alignItems: 'center',
