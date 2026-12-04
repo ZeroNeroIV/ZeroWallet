@@ -208,3 +208,49 @@ export async function exportTransactionsCSV(accountId: string, userId: string): 
   try { await RNFS.unlink(csvPath); } catch {}
 }
 
+export async function createEncryptedBackupFile(
+  accountId: string,
+  userId: string,
+  password: string,
+): Promise<BackupZipResult> {
+  const { encryptBackupPayload } = await import('./cryptoBackupService');
+  const dateStr = new Date().toISOString().split('T')[0];
+  const fileName = `zerowallet-backup-${dateStr}-${Date.now()}.zwbackup`;
+  const outPath = `${RNFS.CachesDirectoryPath}/${fileName}`;
+
+  const { zipPath } = await createBackupZip(accountId, userId);
+  try {
+    const zipBase64 = await RNFS.readFile(zipPath, 'base64');
+    const envelope = encryptBackupPayload(zipBase64, password);
+    await RNFS.writeFile(outPath, JSON.stringify(envelope), 'utf8');
+    const stat = await RNFS.stat(outPath);
+    return {
+      zipPath: outPath,
+      fileName,
+      size: Number(stat.size) || 0,
+    };
+  } finally {
+    try { await RNFS.unlink(zipPath); } catch {}
+  }
+}
+
+export async function exportEncryptedBackup(
+  accountId: string,
+  userId: string,
+  password: string,
+): Promise<void> {
+  const { zipPath, fileName } = await createEncryptedBackupFile(accountId, userId, password);
+  try {
+    await Share.open({
+      url: `file://${zipPath}`,
+      type: 'application/octet-stream',
+      filename: fileName,
+      title: 'Export Encrypted ZeroWallet Backup',
+      failOnCancel: false,
+    });
+  } finally {
+    try { await RNFS.unlink(zipPath); } catch {}
+  }
+}
+
+

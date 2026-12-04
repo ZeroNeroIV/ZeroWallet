@@ -149,6 +149,25 @@ export async function importBackupFromFile(
   return { imported };
 }
 
+export async function importEncryptedBackupFromFile(
+  filePath: string,
+  password: string,
+  currentAccountId: string,
+  currentUserId: string,
+): Promise<{ imported: Record<string, number> }> {
+  const { decryptBackupPayload } = await import('./cryptoBackupService');
+  const envelopeJson = await RNFS.readFile(filePath, 'utf8');
+  const zipBase64 = decryptBackupPayload(envelopeJson, password);
+
+  const tempZipPath = `${RNFS.CachesDirectoryPath}/decrypted-${Date.now()}.zip`;
+  await RNFS.writeFile(tempZipPath, zipBase64, 'base64');
+  try {
+    return await importBackupFromFile(tempZipPath, currentAccountId, currentUserId);
+  } finally {
+    try { await RNFS.unlink(tempZipPath); } catch {}
+  }
+}
+
 export async function pickAndImportData(
   currentAccountId: string,
   currentUserId: string,

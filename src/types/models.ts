@@ -275,6 +275,8 @@ export interface SecuritySettings {
   failedAttempts: number; // Track failed PIN attempts
   maxFailedAttempts: number; // Lock out after X attempts (default: 5)
   lockoutUntil: number | null; // Unix timestamp when lockout expires
+  decoyPinHash?: string | null; // Optional duress/decoy PIN hash
+  isDecoyMode?: boolean; // True when unlocked with decoy PIN
 }
 
 // Google Drive Backup Settings (MMKV)

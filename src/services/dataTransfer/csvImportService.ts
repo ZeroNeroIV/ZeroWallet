@@ -3,7 +3,7 @@ import { TransactionRepository } from '../../database/repositories/TransactionRe
 import { MerchantRuleRepository } from '../../database/repositories/MerchantRuleRepository';
 import { CategoryRepository } from '../../database/repositories/CategoryRepository';
 import { AccountRepository } from '../../database/repositories/AccountRepository';
-import { suggestCategory } from '../ai/categorizationService';
+import { categorizeTransaction } from '../ai/categorizationService';
 import { useAccountStore } from '../../store/accountStore';
 import type { TransactionType, VaultType } from '../../types/models';
 
@@ -151,7 +151,7 @@ export async function previewCsvImport(
   const [existingTxs, categories, merchantRules] = await Promise.all([
     new TransactionRepository().findByAccount(accountId),
     new CategoryRepository().findByUser(userId),
-    new MerchantRuleRepository().findActiveByUser(userId),
+    new MerchantRuleRepository().findByUser(userId),
   ]);
 
   const existingKeys = new Set(
@@ -214,8 +214,8 @@ export async function previewCsvImport(
     }
 
     let categoryId = '';
-    const rule = merchantRules.find((r) =>
-      description.toLowerCase().includes(r.pattern.toLowerCase())
+    const rule = merchantRules.find(
+      (r) => r.isActive && description.toLowerCase().includes(r.pattern.toLowerCase())
     );
     if (rule) {
       categoryId = rule.categoryId;
@@ -224,9 +224,12 @@ export async function previewCsvImport(
     }
 
     if (!categoryId) {
-      const suggested = await suggestCategory(description, type, userId);
+      const outcome = await categorizeTransaction(
+        { description, type, amount },
+        { userId, categories: categories.filter((c) => c.type === type), allowCreateNew: false }
+      );
       categoryId =
-        suggested?.categoryId ||
+        (outcome.kind === 'match' ? outcome.choice.categoryId : null) ||
         (type === 'income' ? defaultIncomeCategoryId : defaultExpenseCategoryId);
     }
 

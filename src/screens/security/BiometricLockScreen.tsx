@@ -27,7 +27,7 @@ import {
   getBiometricIcon,
   getBiometricTypeName,
 } from '../../services/biometric/biometricAuth';
-import { verifyPin, validatePinFormat, hashPin } from '../../services/biometric/pinUtils';
+import { validatePinFormat, hashPin, resolvePinUnlockMode } from '../../services/biometric/pinUtils';
 import { lightHaptic, mediumHaptic, errorHaptic } from '../../services/haptics/hapticFeedback';
 import { useThemeColors } from '../../hooks/useThemeColors';
 import { spacing } from '../../theme/spacing';
@@ -91,6 +91,7 @@ export const BiometricLockScreen: React.FC<BiometricLockScreenProps> = ({ onAuth
         setHasAuthenticated(true);
         mediumHaptic();
         updateSecuritySettings({
+          isDecoyMode: false,
           lastAuthTime: Date.now(),
           failedAttempts: 0,
           lockoutUntil: null,
@@ -210,14 +211,22 @@ export const BiometricLockScreen: React.FC<BiometricLockScreenProps> = ({ onAuth
 
     setIsAuthenticating(true);
 
-    if (securitySettings.pinHash && verifyPin(pin, securitySettings.pinHash)) {
+    const unlockMode = resolvePinUnlockMode(
+      pin,
+      securitySettings.pinHash,
+      securitySettings.decoyPinHash
+    );
+
+    if (unlockMode === 'primary' || unlockMode === 'decoy') {
       setHasAuthenticated(true);
       mediumHaptic();
-      const upgradedHash = securitySettings.pinHash.startsWith('pbkdf2:')
-        ? securitySettings.pinHash
-        : hashPin(pin);
+      const activeHash =
+        unlockMode === 'primary' ? securitySettings.pinHash : securitySettings.decoyPinHash;
+      const upgradedHash =
+        activeHash && activeHash.startsWith('pbkdf2:') ? activeHash : hashPin(pin);
       updateSecuritySettings({
-        pinHash: upgradedHash,
+        ...(unlockMode === 'primary' ? { pinHash: upgradedHash } : { decoyPinHash: upgradedHash }),
+        isDecoyMode: unlockMode === 'decoy',
         lastAuthTime: Date.now(),
         failedAttempts: 0,
         lockoutUntil: null,

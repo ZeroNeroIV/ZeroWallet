@@ -68,6 +68,20 @@ export function verifyPin(pin: string, storedHash: string): boolean {
   return constantTimeEqual(legacyHash, storedHash);
 }
 
+export function resolvePinUnlockMode(
+  pin: string,
+  primaryHash: string | null | undefined,
+  decoyHash?: string | null,
+): 'primary' | 'decoy' | 'invalid' {
+  if (primaryHash && verifyPin(pin, primaryHash)) {
+    return 'primary';
+  }
+  if (decoyHash && verifyPin(pin, decoyHash)) {
+    return 'decoy';
+  }
+  return 'invalid';
+}
+
 /**
  * Validate PIN format (4-6 digits)
  */

@@ -52,6 +52,8 @@ const defaultSecuritySettings = {
   failedAttempts: 0,
   maxFailedAttempts: 5,
   lockoutUntil: null,
+  decoyPinHash: null,
+  isDecoyMode: false,
 };
 
 export const defaultGoogleDriveSettings: GoogleDriveSettings = {
