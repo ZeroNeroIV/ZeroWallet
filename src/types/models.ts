@@ -521,3 +521,52 @@ export interface SavedFilter {
 
 export type SavedFilterInput = Omit<SavedFilter, 'id' | 'createdAt'>;
 
+// ============================================
+// Phase 2: Payday Allocations, Safe-to-Spend, Pacing & Net Worth
+// ============================================
+
+export type PaydayAllocationTargetType = 'wallet' | 'goal';
+export type PaydayAllocationMode = 'percentage' | 'fixed';
+
+export interface PaydayAllocation {
+  id: string;
+  accountId: string;
+  targetType: PaydayAllocationTargetType;
+  targetId: string;
+  mode: PaydayAllocationMode;
+  value: number;
+  isActive: boolean;
+  createdAt: number;
+}
+
+export type PaydayAllocationInput = Omit<PaydayAllocation, 'id' | 'createdAt'>;
+
+export interface SafeToSpendSummary {
+  liquidBalance: number;
+  upcomingBillsTotal: number;
+  safeToSpendTotal: number;
+  dailyAllowance: number;
+  daysUntilPayday: number;
+  currency: string;
+}
+
+export interface BudgetPacingStatus {
+  categoryId: string;
+  categoryName: string;
+  spent: number;
+  limit: number;
+  spentPct: number;
+  monthElapsedPct: number;
+  burnRatio: number;
+  isBurningFast: boolean;
+}
+
+export interface NetWorthPoint {
+  dateKey: string;
+  label: string;
+  assetsTotal: number;
+  debtsOwed: number;
+  debtsLent: number;
+  netWorth: number;
+}
+

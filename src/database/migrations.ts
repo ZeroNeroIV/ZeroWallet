@@ -96,6 +96,9 @@ async function applyMigration(
     case 16:
       await migration_v16(database);
       break;
+    case 17:
+      await migration_v17(database);
+      break;
 
     default:
       console.warn(`[Migrations] No migration defined for version ${version}`);
@@ -1396,6 +1399,44 @@ async function migration_v16(database: SQLite.SQLiteDatabase): Promise<void> {
   await database.executeSql('CREATE INDEX IF NOT EXISTS idx_saved_filters_account ON saved_filters(account_id);');
 
   console.log('[Migration v16] Successfully applied migration v16');
+}
+
+async function migration_v17(database: SQLite.SQLiteDatabase): Promise<void> {
+  console.log('[Migration v17] Adding payday_allocations and net_worth_snapshots tables');
+
+  await database.executeSql(`
+    CREATE TABLE IF NOT EXISTS payday_allocations (
+      id TEXT PRIMARY KEY,
+      account_id TEXT NOT NULL,
+      target_type TEXT NOT NULL CHECK(target_type IN ('wallet', 'goal')),
+      target_id TEXT NOT NULL,
+      mode TEXT NOT NULL CHECK(mode IN ('percentage', 'fixed')),
+      value REAL NOT NULL,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
+    );
+  `);
+
+  await database.executeSql(`
+    CREATE TABLE IF NOT EXISTS net_worth_snapshots (
+      id TEXT PRIMARY KEY,
+      account_id TEXT NOT NULL,
+      date_key TEXT NOT NULL,
+      assets_total REAL NOT NULL,
+      debts_owed REAL NOT NULL,
+      debts_lent REAL NOT NULL,
+      net_worth REAL NOT NULL,
+      currency TEXT NOT NULL DEFAULT 'USD',
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
+    );
+  `);
+
+  await database.executeSql('CREATE INDEX IF NOT EXISTS idx_payday_allocations_account ON payday_allocations(account_id);');
+  await database.executeSql('CREATE INDEX IF NOT EXISTS idx_net_worth_account_date ON net_worth_snapshots(account_id, date_key);');
+
+  console.log('[Migration v17] Successfully applied migration v17');
 }
 
 

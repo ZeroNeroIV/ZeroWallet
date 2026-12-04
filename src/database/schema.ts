@@ -1,6 +1,6 @@
 // SQLite Database Schema Definitions
 
-export const SCHEMA_VERSION = 16;
+export const SCHEMA_VERSION = 17;
 
 // All wallet keys allowed in vault_type columns (v6+)
 export const VAULT_TYPE_CHECK = `('main', 'savings', 'held', 'salary', 'emergency', 'card', 'physical')`;
@@ -291,6 +291,8 @@ export const CREATE_INDEXES = [
   'CREATE INDEX IF NOT EXISTS idx_merchant_rules_user ON merchant_rules(user_id);',
   'CREATE INDEX IF NOT EXISTS idx_quick_templates_account ON quick_templates(account_id);',
   'CREATE INDEX IF NOT EXISTS idx_saved_filters_account ON saved_filters(account_id);',
+  'CREATE INDEX IF NOT EXISTS idx_payday_allocations_account ON payday_allocations(account_id);',
+  'CREATE INDEX IF NOT EXISTS idx_net_worth_account_date ON net_worth_snapshots(account_id, date_key);',
 ];
 
 export const CREATE_TRANSACTION_SPLITS_TABLE = `
@@ -371,6 +373,35 @@ export const CREATE_SAVED_FILTERS_TABLE = `
   );
 `;
 
+export const CREATE_PAYDAY_ALLOCATIONS_TABLE = `
+  CREATE TABLE IF NOT EXISTS payday_allocations (
+    id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    target_type TEXT NOT NULL CHECK(target_type IN ('wallet', 'goal')),
+    target_id TEXT NOT NULL,
+    mode TEXT NOT NULL CHECK(mode IN ('percentage', 'fixed')),
+    value REAL NOT NULL,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
+  );
+`;
+
+export const CREATE_NET_WORTH_SNAPSHOTS_TABLE = `
+  CREATE TABLE IF NOT EXISTS net_worth_snapshots (
+    id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    date_key TEXT NOT NULL,
+    assets_total REAL NOT NULL,
+    debts_owed REAL NOT NULL,
+    debts_lent REAL NOT NULL,
+    net_worth REAL NOT NULL,
+    currency TEXT NOT NULL DEFAULT 'USD',
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
+  );
+`;
+
 // ============================================
 // All Table Creation Statements
 // ============================================
@@ -394,4 +425,6 @@ export const ALL_TABLES = [
   CREATE_MERCHANT_RULES_TABLE,
   CREATE_QUICK_TEMPLATES_TABLE,
   CREATE_SAVED_FILTERS_TABLE,
+  CREATE_PAYDAY_ALLOCATIONS_TABLE,
+  CREATE_NET_WORTH_SNAPSHOTS_TABLE,
 ];

@@ -19,6 +19,7 @@ import { WalletRepository } from '../../database/repositories/WalletRepository';
 import { CategoryRepository } from '../../database/repositories/CategoryRepository';
 import { SubscriptionRepository } from '../../database/repositories/SubscriptionRepository';
 import { RecurringExpenseRepository } from '../../database/repositories/RecurringExpenseRepository';
+import { PaydayAllocationRepository } from '../../database/repositories/PaydayAllocationRepository';
 import { useSettingsStore } from '../../store/settingsStore';
 import { useAuthStore } from '../../store/authStore';
 import { useHitlStore } from '../../store/hitlStore';
@@ -26,6 +27,8 @@ import { ordinalDay } from '../../utils/wallets';
 import { advanceOneMonth, getNextPayDate } from '../backgroundTasks/autoSalaryTask';
 import { calculateNextBillingDate } from '../backgroundTasks/subscriptionTask';
 import { calculateNextOccurrence } from '../backgroundTasks/recurringExpenseTask';
+import { transferBetweenWallets } from '../walletTransferService';
+import { GoalsDebtsService } from '../goalsDebtsService';
 import type { HitlApprovalItem, DelayUnit } from '../../types/hitl';
 import type { VaultType } from '../../types/models';
 
@@ -301,6 +304,7 @@ export async function acceptHitlItem(item: HitlApprovalItem): Promise<void> {
         month: 'long',
         year: 'numeric',
       });
+      const sourceWallet = resolveVaultType(item.vaultType);
 
       await transactionRepo.create({
         accountId: item.accountId,
@@ -308,12 +312,57 @@ export async function acceptHitlItem(item: HitlApprovalItem): Promise<void> {
         amount: item.amount,
         categoryId: item.categoryId || settingsStore.salarySettings.categoryId,
         walletId: item.vaultType || 'main',
-        vaultType: resolveVaultType(item.vaultType),
+        vaultType: sourceWallet,
         description: `Monthly Salary - ${monthName} (Auto)`,
         date: item.dueDate,
         isRecurring: true,
         currency: item.currency,
       });
+
+      const userId = useAuthStore.getState().currentUser?.id;
+      if (userId) {
+        const allocationRepo = new PaydayAllocationRepository();
+        const allocations = await allocationRepo.findActiveByAccount(item.accountId);
+        let remaining = item.amount;
+        const goalsDebtsService = new GoalsDebtsService();
+
+        for (const alloc of allocations) {
+          if (remaining <= 0) break;
+          const rawAmount =
+            alloc.mode === 'percentage'
+              ? Math.round(item.amount * (alloc.value / 100) * 1000) / 1000
+              : Math.round(alloc.value * 1000) / 1000;
+          const allocAmount = Math.min(rawAmount, remaining);
+          if (allocAmount <= 0) continue;
+
+          try {
+            if (alloc.targetType === 'wallet' && alloc.targetId !== sourceWallet) {
+              await transferBetweenWallets(
+                item.accountId,
+                userId,
+                sourceWallet,
+                alloc.targetId,
+                allocAmount,
+                `Payday Allocation: ${alloc.targetId}`,
+                item.currency,
+                true,
+              );
+              remaining = Math.round((remaining - allocAmount) * 1000) / 1000;
+            } else if (alloc.targetType === 'goal') {
+              await goalsDebtsService.allocateFundsToGoal({
+                goalId: alloc.targetId,
+                accountId: item.accountId,
+                walletId: sourceWallet,
+                amount: allocAmount,
+                userId,
+              });
+              remaining = Math.round((remaining - allocAmount) * 1000) / 1000;
+            }
+          } catch (allocError) {
+            console.warn('[HitlService] Payday allocation skipped:', alloc.id, allocError);
+          }
+        }
+      }
 
       const payDay = settingsStore.salarySettings.payDay ?? 1;
       const payTime = settingsStore.salarySettings.payTime || '09:00';

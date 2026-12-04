@@ -364,6 +364,8 @@ export async function deleteAllUserData(): Promise<void> {
       await tx.executeSql('DELETE FROM goals;');
       await tx.executeSql('DELETE FROM quick_templates;');
       await tx.executeSql('DELETE FROM saved_filters;');
+      await tx.executeSql('DELETE FROM payday_allocations;');
+      await tx.executeSql('DELETE FROM net_worth_snapshots;');
       await tx.executeSql('DELETE FROM merchant_rules;');
       await tx.executeSql('DELETE FROM tags;');
       await tx.executeSql('DELETE FROM wallets;');

@@ -16,7 +16,12 @@ import {
 import { TransactionRepository } from '../database/repositories/TransactionRepository';
 import { CategoryRepository } from '../database/repositories/CategoryRepository';
 import { AccountRepository } from '../database/repositories/AccountRepository';
-import type { Transaction, Category } from '../types/models';
+import { WalletRepository } from '../database/repositories/WalletRepository';
+import { GoalRepository } from '../database/repositories/GoalRepository';
+import { DebtRepository } from '../database/repositories/DebtRepository';
+import { executeSql } from '../database';
+import { v4 as uuidv4 } from 'uuid';
+import type { Transaction, Category, NetWorthPoint } from '../types/models';
 
 export type TimeHorizon = 'month' | 'quarter' | 'year' | 'ytd';
 
@@ -350,6 +355,89 @@ export class AnalyticsService {
         value: Math.round(cumulative * 100) / 100,
         inflow: dayIn,
         outflow: dayOut,
+      });
+    }
+
+    return points;
+  }
+
+  async recordNetWorthSnapshot(accountId: string, now: number = Date.now()): Promise<NetWorthPoint> {
+    const walletRepo = new WalletRepository();
+    const goalRepo = new GoalRepository();
+    const debtRepo = new DebtRepository();
+
+    const [derivedBalances, goals, debtStats] = await Promise.all([
+      walletRepo.getDerivedBalances(accountId),
+      goalRepo.findByAccount(accountId),
+      debtRepo.getDebtStats(accountId),
+    ]);
+
+    const walletTotal = Object.values(derivedBalances).reduce((sum, b) => sum + (b || 0), 0);
+    const goalsTotal = goals.reduce((sum, g) => sum + (g.currentAmount || 0), 0);
+    const debtsLent = Math.round((debtStats.totalLent || 0) * 100) / 100;
+    const debtsOwed = Math.round((debtStats.totalBorrowed || 0) * 100) / 100;
+    const assetsTotal = Math.round((walletTotal + goalsTotal + debtsLent) * 100) / 100;
+    const netWorth = Math.round((assetsTotal - debtsOwed) * 100) / 100;
+
+    await executeSql(
+      `INSERT INTO net_worth_snapshots (id, account_id, snapshot_date, assets_total, liabilities_total, net_worth, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [uuidv4(), accountId, now, assetsTotal, debtsOwed, netWorth, Date.now()]
+    );
+
+    return {
+      dateKey: format(new Date(now), 'yyyy-MM-dd'),
+      label: format(new Date(now), 'MMM yy'),
+      assetsTotal,
+      debtsOwed,
+      debtsLent,
+      netWorth,
+    };
+  }
+
+  async getNetWorthSeries(accountId: string, monthsBack: number = 6): Promise<NetWorthPoint[]> {
+    const safeMonths = Math.max(1, Math.min(24, Math.floor(monthsBack)));
+    const now = new Date();
+    const walletRepo = new WalletRepository();
+    const goalRepo = new GoalRepository();
+    const debtRepo = new DebtRepository();
+
+    const [derivedBalances, goals, debtStats, transactions] = await Promise.all([
+      walletRepo.getDerivedBalances(accountId),
+      goalRepo.findByAccount(accountId),
+      debtRepo.getDebtStats(accountId),
+      this.txRepo.findByAccount(accountId),
+    ]);
+
+    const currentWallets = Object.values(derivedBalances).reduce((sum, b) => sum + (b || 0), 0);
+    const goalsTotal = goals.reduce((sum, g) => sum + (g.currentAmount || 0), 0);
+    const debtsLent = Math.round((debtStats.totalLent || 0) * 100) / 100;
+    const debtsOwed = Math.round((debtStats.totalBorrowed || 0) * 100) / 100;
+
+    const points: NetWorthPoint[] = [];
+    for (let i = safeMonths - 1; i >= 0; i--) {
+      const monthDate = subMonths(now, i);
+      const monthEnd = i === 0 ? now.getTime() : endOfMonth(monthDate).getTime();
+
+      let deltaAfterMonthEnd = 0;
+      for (const tx of transactions) {
+        if (tx.date > monthEnd) {
+          const amt = tx.convertedAmount ?? tx.amount;
+          deltaAfterMonthEnd += tx.type === 'income' ? amt : -amt;
+        }
+      }
+
+      const historicalWallets = Math.round((currentWallets - deltaAfterMonthEnd) * 100) / 100;
+      const assetsTotal = Math.round((historicalWallets + goalsTotal + debtsLent) * 100) / 100;
+      const netWorth = Math.round((assetsTotal - debtsOwed) * 100) / 100;
+
+      points.push({
+        dateKey: format(monthDate, 'yyyy-MM-dd'),
+        label: format(monthDate, 'MMM yy'),
+        assetsTotal,
+        debtsOwed,
+        debtsLent,
+        netWorth,
       });
     }
 

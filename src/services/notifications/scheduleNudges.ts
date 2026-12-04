@@ -20,6 +20,7 @@ import { AccountRepository } from '../../database/repositories/AccountRepository
 import { SubscriptionRepository } from '../../database/repositories/SubscriptionRepository';
 import { RecurringExpenseRepository } from '../../database/repositories/RecurringExpenseRepository';
 import { getNextPayDate, advanceOneMonth } from '../backgroundTasks/autoSalaryTask';
+import { SafeToSpendService } from '../safeToSpendService';
 
 // ============================================
 // Nudge Messages Pool
@@ -539,3 +540,68 @@ export async function cancelDueReminders(
     console.error('[ScheduleNudges] Failed to cancel due reminders:', error);
   }
 }
+
+const pacingAlertThrottle = new Map<string, number>();
+
+export async function scheduleBudgetPacingAlerts(
+  accountId: string,
+  userId: string,
+  now: number = Date.now(),
+): Promise<number> {
+  try {
+    const hasPermission = await checkNotificationPermission();
+    if (!hasPermission) return 0;
+
+    const safeToSpendService = new SafeToSpendService();
+    const [statuses, account] = await Promise.all([
+      safeToSpendService.getBudgetPacingStatuses(accountId, userId, new Date(now)),
+      new AccountRepository().findById(accountId),
+    ]);
+
+    const currency = account?.currency || 'USD';
+    const monthKey = new Date(now).toISOString().slice(0, 7);
+    let sentCount = 0;
+
+    for (const status of statuses) {
+      const isOverBudget = status.spentPct >= 100;
+      if (!isOverBudget && !status.isBurningFast) continue;
+
+      const severity = isOverBudget ? 'over_budget' : 'burning_fast';
+      const throttleKey = `${accountId}:${status.categoryId}:${monthKey}:${severity}`;
+      if (pacingAlertThrottle.has(throttleKey)) continue;
+
+      const title = isOverBudget
+        ? `Over Budget: ${status.categoryName}`
+        : `Budget Pacing Alert: ${status.categoryName}`;
+      const body = isOverBudget
+        ? `Spent ${formatCurrency(status.spent, currency)} of ${formatCurrency(status.limit, currency)} (${Math.round(status.spentPct)}%).`
+        : `You have spent ${Math.round(status.spentPct)}% of your ${status.categoryName} budget (${formatCurrency(status.spent, currency)} / ${formatCurrency(status.limit, currency)}) ${Math.round(status.monthElapsedPct)}% into the month.`;
+
+      await notifee.displayNotification({
+        id: `budget-pacing-${status.categoryId}-${monthKey}`,
+        title,
+        body,
+        android: {
+          channelId: CHANNEL_IDS.ALERTS,
+        },
+        data: {
+          type: 'budget_pacing',
+          categoryId: status.categoryId,
+        },
+      });
+
+      pacingAlertThrottle.set(throttleKey, now);
+      sentCount += 1;
+    }
+
+    return sentCount;
+  } catch (error) {
+    console.error('[ScheduleNudges] Failed to schedule budget pacing alerts:', error);
+    return 0;
+  }
+}
+
+export function resetBudgetPacingThrottleForTests(): void {
+  pacingAlertThrottle.clear();
+}
+
