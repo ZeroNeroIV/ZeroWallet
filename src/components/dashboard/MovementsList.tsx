@@ -122,7 +122,7 @@ export const MovementsList: React.FC<MovementsListProps> = React.memo(({
         </View>
       </TouchableOpacity>
     );
-  }, [styles, themeColors, getIconGradient, formatAmount, onTransactionPress, isBalanceHidden, accountCurrency]);
+  }, [styles, themeColors, getIconGradient, formatAmount, onTransactionPress, accountCurrency]);
 
   if (transactions.length === 0) {
     return null;

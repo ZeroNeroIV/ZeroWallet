@@ -5,7 +5,7 @@ interface WidgetUpdateModule {
   updateWidgets: () => void;
 }
 
-const { WidgetUpdate } = NativeModules;
+const { WidgetUpdate } = NativeModules as { WidgetUpdate?: WidgetUpdateModule };
 
 /**
  * Trigger update for all Android home screen widgets

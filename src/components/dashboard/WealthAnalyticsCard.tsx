@@ -159,7 +159,6 @@ export const WealthAnalyticsCard: React.FC<WealthAnalyticsCardProps> = ({
 
   const BLUE = '#4FC3F7';
   const RED = '#EF5350';
-  const GREEN = themeColors.goalGreen || '#4CAF50';
 
   return (
     <View style={styles.container}>

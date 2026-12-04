@@ -29,7 +29,6 @@ interface DashboardHeaderProps {
 export const DashboardHeader: React.FC<DashboardHeaderProps> = React.memo(({
   onQuickAccessPress,
   onRefreshPress,
-  isRefreshing = false,
 }) => {
   const themeColors = useThemeColors();
   const { top } = useSafeAreaInsets();

@@ -153,7 +153,7 @@ export const GoalsDebtsSection: React.FC<GoalsDebtsSectionProps> = React.memo(({
       </View>
 
       {/* Horizontal List */}
-      <FlashList estimatedItemSize={220}
+      <FlashList
         horizontal
         data={combinedItems}
         renderItem={renderCard}
@@ -161,8 +161,6 @@ export const GoalsDebtsSection: React.FC<GoalsDebtsSectionProps> = React.memo(({
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.listContent}
         removeClippedSubviews={true}
-        maxToRenderPerBatch={3}
-        windowSize={3}
       />
     </View>
   );

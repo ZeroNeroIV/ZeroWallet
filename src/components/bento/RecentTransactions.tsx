@@ -32,8 +32,8 @@ export const RecentTransactions: React.FC<RecentTransactionsProps> = ({
   const themeColors = useThemeColors();
   const styles = useMemo(() => createStyles(themeColors), [themeColors]);
 
-  const formatAmount = (amount: number, type: 'income' | 'expense', currency: string) => {
-    const sign = type === 'income' ? '+' : '-';
+  const formatAmount = (amount: number, type: Transaction['type'], currency: string) => {
+    const sign = type === 'income' ? '+' : type === 'expense' ? '-' : '';
     if (currency === 'USD') {
       return `${sign}$${amount.toFixed(3)}`;
     }
@@ -136,7 +136,6 @@ export const RecentTransactions: React.FC<RecentTransactionsProps> = ({
             renderItem={renderTransaction}
             keyExtractor={(item) => item.id}
             scrollEnabled={false}
-            estimatedItemSize={72}
             ItemSeparatorComponent={() => <View style={styles.separator} />}
           />
         ) : (

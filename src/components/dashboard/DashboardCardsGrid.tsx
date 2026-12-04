@@ -17,7 +17,7 @@
  *   - Navigates to AllSectionsScreen when View All Sections button is pressed
  */
 
-import React, { useMemo, useCallback, useState, useRef } from 'react';
+import React, { useMemo, useCallback, useState } from 'react';
 import { View, StyleSheet, Text, TouchableOpacity } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import { useNavigation } from '@react-navigation/native';
@@ -179,7 +179,7 @@ export const DashboardCardsGrid: React.FC<DashboardCardsGridProps> = React.memo(
       </View>
 
       {/* Cards List */}
-      <FlashList estimatedItemSize={280}
+      <FlashList
         horizontal
         data={cards}
         renderItem={renderCard}
@@ -189,8 +189,6 @@ export const DashboardCardsGrid: React.FC<DashboardCardsGridProps> = React.memo(
         snapToInterval={196} // Card width (180) + gap (16)
         decelerationRate="fast"
         removeClippedSubviews={true}
-        maxToRenderPerBatch={4}
-        windowSize={3}
         onScroll={handleScroll}
         scrollEventThrottle={16}
       />

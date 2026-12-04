@@ -11,7 +11,6 @@ import {
   subYears,
   format,
   eachDayOfInterval,
-  isSameDay,
   addDays,
 } from 'date-fns';
 import { TransactionRepository } from '../database/repositories/TransactionRepository';

@@ -15,9 +15,7 @@ import { useNavigationTabStore } from '../store/navigationTabStore';
 import CategoriesScreen from '../screens/categories/CategoriesScreen';
 import CreateCategoryScreen from '../screens/categories/CreateCategoryScreen';
 import AddSubscriptionScreen from '../screens/subscriptions/AddSubscriptionScreen';
-import RecurringHubScreen from '../screens/recurring/RecurringHubScreen';
 import AddRecurringExpenseScreen from '../screens/recurring/AddRecurringExpenseScreen';
-import SettingsScreen from '../screens/settings/SettingsScreen';
 import SalarySettingsScreen from '../screens/settings/SalarySettingsScreen';
 import SmartNudgesScreen from '../screens/settings/SmartNudgesScreen';
 import WalletsScreen from '../screens/settings/WalletsScreen';
@@ -39,16 +37,6 @@ import { CalendarScreen } from '../screens/calendar/CalendarScreen';
 import { useThemeColors } from '../hooks/useThemeColors';
 
 const Stack = createStackNavigator<MainStackParamList>();
-
-const WalletsTabRedirect: React.FC<{ navigation: any }> = ({ navigation }) => {
-  React.useEffect(() => {
-    useNavigationTabStore.getState().scrollToTab(1);
-    if (navigation.canGoBack()) {
-      navigation.goBack();
-    }
-  }, [navigation]);
-  return null;
-};
 
 const RecurringTabRedirect: React.FC<{ navigation: any }> = ({ navigation }) => {
   React.useEffect(() => {

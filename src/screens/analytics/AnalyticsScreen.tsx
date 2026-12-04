@@ -24,7 +24,6 @@ import {
   AnalyticsService,
   type AnalyticsData,
   type TimeHorizon,
-  type CategorySpendItem,
 } from '../../services/analyticsService';
 import { DualBarHistogram } from '../../components/analytics/DualBarHistogram';
 import { CategoryRankedBars } from '../../components/analytics/CategoryRankedBars';
@@ -68,7 +67,11 @@ export const AnalyticsScreen: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [currentAccountId, currentUser, horizon, dateAnchor, analyticsService, dataRevision]);
+  }, [currentAccountId, currentUser, horizon, dateAnchor, analyticsService]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData, dataRevision]);
 
   useFocusEffect(
     useCallback(() => {
@@ -313,7 +316,7 @@ export const AnalyticsScreen: React.FC = () => {
             <CategoryRankedBars
               items={data.categoryBreakdown}
               currency={data.currency}
-              onSelectCategory={(cat) => {
+              onSelectCategory={(_cat) => {
                 navigation.navigate('TransactionHistory');
               }}
             />

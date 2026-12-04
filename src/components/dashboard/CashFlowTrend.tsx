@@ -33,9 +33,9 @@ export const CashFlowTrend: React.FC<CashFlowTrendProps> = React.memo(({
   };
 
   // Determine min and max values for scaling
-  const { minVal, maxVal, pathD, points, zeroY } = useMemo(() => {
+  const { pathD, points, zeroY } = useMemo(() => {
     if (!data || data.length === 0) {
-      return { minVal: 0, maxVal: 100, pathD: '', points: [], zeroY: chartHeight / 2 };
+      return { pathD: '', points: [], zeroY: chartHeight / 2 };
     }
 
     const values = data.map((d) => d.value);
