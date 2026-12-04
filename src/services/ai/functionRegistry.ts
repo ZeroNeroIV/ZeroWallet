@@ -119,6 +119,32 @@ const READ_FUNCTIONS: FunctionRegistryEntry[] = [
       properties: {},
     },
   },
+  {
+    name: 'get_proactive_insights',
+    description: 'Detect subscription price hikes, category spending spikes, and dormant subscriptions',
+    kind: 'read',
+    handlerName: 'get_proactive_insights',
+    parameters: {
+      type: 'object',
+      properties: {},
+    },
+  },
+  {
+    name: 'simulate_cashflow_impact',
+    description: 'Simulate 1-12 month cash-flow impact of a recurring monthly delta or one-time purchase',
+    kind: 'read',
+    handlerName: 'simulate_cashflow_impact',
+    parameters: {
+      type: 'object',
+      properties: {
+        monthlyDelta: { type: 'number', description: 'Monthly income (+) or expense (-) change' },
+        oneTimeDelta: { type: 'number', description: 'Optional immediate one-time balance change' },
+        months: { type: 'number', description: 'Projection horizon in months (1-12)' },
+        label: { type: 'string', description: 'Optional scenario label' },
+      },
+      required: ['monthlyDelta'],
+    },
+  },
 ];
 
 // ============================================================

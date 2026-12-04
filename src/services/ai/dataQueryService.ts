@@ -21,6 +21,9 @@ import { RecurringExpenseRepository } from '../../database/repositories/Recurrin
 import { AccountRepository } from '../../database/repositories/AccountRepository';
 import { calculateVaultBalances } from '../../utils/balanceCalculator';
 import { logger } from '../../utils/logger';
+import { InsightsService } from './insightsService';
+import { WhatIfService } from './whatIfService';
+import { useAuthStore } from '../../store/authStore';
 import type { DataQueryResult } from '../../types/ai';
 
 export class DataQueryService {
@@ -52,6 +55,8 @@ export class DataQueryService {
       ['getDebtStats', () => this.getDebtStats()],
       ['getActiveSubscriptions', () => this.getActiveSubscriptions()],
       ['getRecurringExpenses', () => this.getRecurringExpenses()],
+      ['get_proactive_insights', () => this.getProactiveInsights()],
+      ['simulate_cashflow_impact', (p) => this.simulateCashflowImpact(p)],
     ]);
   }
 
@@ -383,5 +388,19 @@ export class DataQueryService {
       logger.error('[DataQuery] getRecurringExpenses error:', error);
       throw error;
     }
+  }
+
+  async getProactiveInsights() {
+    const userId = useAuthStore.getState().currentUser?.id || '';
+    return new InsightsService().getProactiveInsights(this.accountId, userId);
+  }
+
+  async simulateCashflowImpact(params: {
+    monthlyDelta: number;
+    oneTimeDelta?: number;
+    months?: number;
+    label?: string;
+  }) {
+    return new WhatIfService().simulateCashflowImpact(this.accountId, params);
   }
 }
