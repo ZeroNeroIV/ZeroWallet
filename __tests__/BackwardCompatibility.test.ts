@@ -2,7 +2,6 @@ import { VaultType } from '../src/domain/vault/VaultType';
 import {
   calculateVaultBalances,
   normalizeAccountBalance,
-  roundMoney,
 } from '../src/utils/balanceCalculator';
 import { formatWalletName } from '../src/database/dataHealer';
 import type { Transaction } from '../src/types/models';

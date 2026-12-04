@@ -75,7 +75,7 @@ export default function SignupScreen() {
     setErrors({});
 
     try {
-      const account = await signup(email.trim().toLowerCase(), password, name.trim(), selectedCurrency);
+      await signup(email.trim().toLowerCase(), password, name.trim(), selectedCurrency);
       // Navigation to Main stack will happen automatically via RootNavigator
       const currencyInfo = getCurrencyByCode(selectedCurrency);
       Alert.alert(

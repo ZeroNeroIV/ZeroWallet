@@ -8,7 +8,6 @@ import {
   TouchableOpacity,
   RefreshControl,
   ActivityIndicator,
-  Alert,
 } from 'react-native';
 import { useNavigation, useRoute, useFocusEffect } from '@react-navigation/native';
 import type { StackNavigationProp } from '@react-navigation/stack';
@@ -56,7 +55,11 @@ export default function WalletDetailScreen() {
     } finally {
       setLoading(false);
     }
-  }, [currentAccountId, walletId, walletService, dataRevision]);
+  }, [currentAccountId, walletId, walletService]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData, dataRevision]);
 
   useFocusEffect(
     useCallback(() => {
@@ -76,10 +79,6 @@ export default function WalletDetailScreen() {
   const groupedTransactions = useMemo(() => {
     if (!data?.transactions) return [];
 
-    const groups: { title: string; items: Transaction[] } = {
-      title: '',
-      items: [],
-    };
     const todayItems: Transaction[] = [];
     const yesterdayItems: Transaction[] = [];
     const earlierItems: Transaction[] = [];

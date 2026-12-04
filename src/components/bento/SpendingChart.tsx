@@ -57,7 +57,7 @@ export const SpendingChart: React.FC<SpendingChartProps> = ({
 
   // Prepare data for line chart
   const prepareLineData = (dataPoints: ChartDataPoint[], type: 'income' | 'expense') => {
-    return dataPoints.map((item, index) => ({
+    return dataPoints.map((item, _index) => ({
       value: type === 'income' ? item.income : item.expense,
       label: item.day.split(' ')[1] || item.day,
       dataPointText: accountCurrency === 'USD'

@@ -96,7 +96,7 @@ export const VaultCard: React.FC<VaultCardProps> = ({
 
       {/* Wallet Breakdown */}
       <View style={styles.vaultsContainer}>
-        {vaults.map((vault, index) => (
+        {vaults.map((vault, _index) => (
           <View key={vault.name} style={styles.vaultItem}>
             <View style={[styles.vaultIcon, { backgroundColor: vault.color }]}>
               <MaterialCommunityIcons

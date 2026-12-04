@@ -22,7 +22,6 @@ import { useAccountStore } from '../../store/accountStore';
 import { useSettingsStore } from '../../store/settingsStore';
 import { AccountRepository } from '../../database/repositories/AccountRepository';
 import { validateRequired } from '../../utils/validators';
-import { colors } from '../../theme/colors';
 import { spacing, borderRadius } from '../../theme/spacing';
 import { typography } from '../../theme/typography';
 import { useThemeColors } from '../../hooks/useThemeColors';

@@ -12,7 +12,7 @@ import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { colors } from '../../theme/colors';
 import { spacing, borderRadius } from '../../theme/spacing';
 import { typography } from '../../theme/typography';
-import { lightHaptic, errorHaptic } from '../../services/haptics/hapticFeedback';
+import { lightHaptic } from '../../services/haptics/hapticFeedback';
 
 interface InputProps extends TextInputProps {
   label?: string;

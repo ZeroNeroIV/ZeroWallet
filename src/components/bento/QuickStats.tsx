@@ -61,7 +61,7 @@ export const QuickStats: React.FC<QuickStatsProps> = ({
       </View>
 
       <View style={styles.statsContainer}>
-        {stats.map((stat, index) => (
+        {stats.map((stat, _index) => (
           <View key={stat.label} style={styles.statItem}>
             <View style={[styles.iconContainer, { backgroundColor: stat.bgColor }]}>
               <MaterialCommunityIcons
