@@ -19,7 +19,6 @@ import {
   Text,
   StyleSheet,
   TouchableOpacity,
-  ScrollView,
 } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { GEMINI_MODELS, TOKENS_EXPLANATION } from '../../constants/geminiModels';

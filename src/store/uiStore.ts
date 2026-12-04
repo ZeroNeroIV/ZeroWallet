@@ -10,7 +10,7 @@ import type { UIState } from '../types/store';
 
 export const useUIStore = create<UIState>()(
   persist(
-    (set, get) => ({
+    (set) => ({
       // State
       isAddTransactionVisible: false,
       isLoading: false,

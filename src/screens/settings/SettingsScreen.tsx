@@ -32,6 +32,7 @@ import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityI
 import { useSettingsStore } from '../../store/settingsStore';
 import { useAuthStore } from '../../store/authStore';
 import { useAccountStore } from '../../store/accountStore';
+import { AccountRepository } from '../../database/repositories/AccountRepository';
 import { spacing } from '../../theme/spacing';
 import { typography } from '../../theme/typography';
 import { ThemePickerModal } from '../../components/common/ThemePickerModal';
@@ -116,23 +117,9 @@ export default function SettingsScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
   const activeTabIndex = useNavigationTabStore((s) => s.activeTabIndex);
 
-  useFocusEffect(
-    useCallback(() => {
-      loadAccountData();
-    }, [currentAccountId])
-  );
-
-  // Reload when user switches to Settings tab
-  useEffect(() => {
-    if (activeTabIndex === 3) {
-      loadAccountData();
-    }
-  }, [activeTabIndex]);
-
-  const loadAccountData = async () => {
+  const loadAccountData = useCallback(async () => {
     if (!currentAccountId) return;
     try {
-      const { AccountRepository } = await import('../../database/repositories/AccountRepository');
       const accountRepo = new AccountRepository();
       const account = await accountRepo.findById(currentAccountId);
       if (account) {
@@ -142,7 +129,20 @@ export default function SettingsScreen({ navigation }: any) {
     } catch (error) {
       console.error('[Settings] Failed to load account:', error);
     }
-  };
+  }, [currentAccountId]);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadAccountData();
+    }, [loadAccountData])
+  );
+
+  // Reload when user switches to Settings tab
+  useEffect(() => {
+    if (activeTabIndex === 3) {
+      loadAccountData();
+    }
+  }, [activeTabIndex, loadAccountData]);
 
   const handleThemeChange = (theme: ThemeMode) => {
     lightHaptic();

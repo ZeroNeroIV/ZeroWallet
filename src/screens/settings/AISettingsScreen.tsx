@@ -31,7 +31,6 @@ import { typography } from '../../theme/typography';
 import { useThemeColors } from '../../hooks/useThemeColors';
 import { lightHaptic, mediumHaptic, heavyHaptic, errorHaptic } from '../../services/haptics/hapticFeedback';
 import {
-  PROVIDER_LABELS,
   PROVIDER_MODELS,
   PROVIDER_PORTAL_LINKS,
   LOCAL_ENDPOINT_PRESETS,
@@ -482,7 +481,6 @@ export default function AISettingsScreen({ navigation }: any) {
           <View style={styles.providerRow}>
             {(['gemini', 'groq', 'openrouter', 'custom_openai'] as AIProvider[]).map((p) => {
               const isSelected = provider === p;
-              const meta = PROVIDER_LABELS[p];
               const shortName =
                 p === 'gemini'
                   ? 'GEMINI'

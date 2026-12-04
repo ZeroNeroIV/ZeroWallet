@@ -20,6 +20,7 @@ import { TransactionRepository } from '../../database/repositories/TransactionRe
 import { WALLET_META } from '../../utils/wallets';
 import { formatWalletName } from '../../database/dataHealer';
 import { useSettingsStore } from '../../store/settingsStore';
+import { getNextPayDate } from '../backgroundTasks/autoSalaryTask';
 
 const IMAGES_DEST = `${RNFS.DocumentDirectoryPath}/transaction-images/originals`;
 
@@ -171,14 +172,6 @@ export async function pickAndImportData(
 }
 
 type ImageResolver = ((fileName: string) => Promise<string | null>) | null;
-
-async function existingIds(table: string, ownerColumn: string, ownerId: string): Promise<Set<string>> {
-  const rows = await executeSql<{ id: string }>(
-    `SELECT id FROM ${table} WHERE ${ownerColumn} = ?`,
-    [ownerId]
-  );
-  return new Set(rows.map((r) => r.id));
-}
 
 export async function importPayload(
   rawInput: any,
@@ -789,7 +782,6 @@ export async function importPayload(
     const nextProc = salarySettings.nextProcessing;
     // If nextProcessing is stale or in the past, recalibrate to the upcoming payday
     if (salarySettings.isEnabled && (!nextProc || nextProc <= now)) {
-      const { getNextPayDate } = await import('../backgroundTasks/autoSalaryTask');
       salarySettings.nextProcessing = getNextPayDate(new Date(), payDay, payTime).getTime();
     }
     settingsStore.updateSalarySettings(salarySettings);
