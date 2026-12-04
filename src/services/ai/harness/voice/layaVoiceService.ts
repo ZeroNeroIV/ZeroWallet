@@ -220,7 +220,7 @@ export class LayaVoiceService {
     this.eventSubscriptions.push(subResults);
 
     // Speech error handling
-    const subError = voiceEventEmitter.addListener('onSpeechError', (data: { errorCode: number; error: string }) => {
+    const subError = voiceEventEmitter.addListener('onSpeechError', (_data: { errorCode: number; error: string }) => {
       this.currentPartialUserLineId = null;
       // Auto-restart listening if speech timed out or no speech match
       if (this.isCallActive && !this.isMuted && (this.status === 'listening' || this.status === 'connected')) {

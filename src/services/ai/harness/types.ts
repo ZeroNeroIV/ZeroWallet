@@ -5,7 +5,7 @@
  * generative UI visual widgets, and live voice interactions.
  */
 
-import type { FinancialWidget, GeminiModel, AIProvider, AISettings } from '../../../types/ai';
+import type { FinancialWidget } from '../../../types/ai';
 import type { PendingAction } from '../../../types/aiMutations';
 
 export type ToolKind = 'read' | 'write' | 'visual';

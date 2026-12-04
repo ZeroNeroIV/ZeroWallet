@@ -18,7 +18,6 @@ import {
   Modal,
   TouchableOpacity,
   ScrollView,
-  Dimensions,
   Platform,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -39,8 +38,6 @@ import type { LayaVoiceService } from '../../services/ai/harness/voice/layaVoice
 import type { VoiceCallStatus, LiveTranscriptLine } from '../../services/ai/harness/types';
 
 const AnimatedView = Animated.View as React.ComponentType<any>;
-
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
 interface LayaLiveCallModalProps {
   visible: boolean;

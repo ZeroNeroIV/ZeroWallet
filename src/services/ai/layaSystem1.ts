@@ -304,7 +304,7 @@ export class LayaSystem1Router {
     }
   }
 
-  private async handleSpendingQuery(prompt: string): Promise<System1Result> {
+  private async handleSpendingQuery(_prompt: string): Promise<System1Result> {
     try {
       const now = new Date();
       const summary = await this.dataQuery.getMonthlyStats(now.getFullYear(), now.getMonth() + 1);
