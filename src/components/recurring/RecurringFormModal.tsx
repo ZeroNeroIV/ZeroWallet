@@ -9,11 +9,10 @@ import {
   ScrollView,
   KeyboardAvoidingView,
   Platform,
-  Alert,
 } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import DateTimePicker from '@react-native-community/datetimepicker';
-import { format } from 'date-fns';
+import { format, startOfDay, endOfDay } from 'date-fns';
 import { useThemeColors } from '../../hooks/useThemeColors';
 import { triggerHaptic } from '../../services/haptics/hapticFeedback';
 import { borderRadius } from '../../theme/spacing';
@@ -35,12 +34,14 @@ interface RecurringFormModalProps {
     frequencyUnit: FrequencyUnit;
     frequencyInterval: number;
     billingDay?: number | null;
-    startDate: number;
+    startDate: number | null;
     endDate?: number | null;
     autoDeduct: boolean;
     reminderDaysBefore: number;
     isSubscription: boolean;
+    isActive?: boolean;
   }) => Promise<void>;
+  onDelete?: (item: RecurringTransaction) => void;
 }
 
 const CADENCE_PRESETS: Array<{
@@ -63,6 +64,7 @@ export const RecurringFormModal: React.FC<RecurringFormModalProps> = ({
   currency,
   onClose,
   onSave,
+  onDelete,
 }) => {
   const themeColors = useThemeColors();
   const isEditing = !!item;
@@ -74,20 +76,24 @@ export const RecurringFormModal: React.FC<RecurringFormModalProps> = ({
   const [isSubscription, setIsSubscription] = useState(true);
   const [frequencyUnit, setFrequencyUnit] = useState<FrequencyUnit>('month');
   const [frequencyInterval, setFrequencyInterval] = useState('1');
-  const [billingDay, setBillingDay] = useState<string>('1');
+  const [billingDay, setBillingDay] = useState<string>('');
   const [autoDeduct, setAutoDeduct] = useState(true);
+  const [isActive, setIsActive] = useState(true);
   const [reminderDays, setReminderDays] = useState(1);
-  const [startDate, setStartDate] = useState<Date | null>(new Date());
+  const [startDate, setStartDate] = useState<Date | null>(null);
   const [endDate, setEndDate] = useState<Date | null>(null);
   const [activeDatePicker, setActiveDatePicker] = useState<'start' | 'end' | null>(null);
+  const [tempPickerDate, setTempPickerDate] = useState<Date>(new Date());
   const [isCustomCadence, setIsCustomCadence] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Modal sub-pickers
+  // Sub-pickers
   const [walletPickerOpen, setWalletPickerOpen] = useState(false);
 
   useEffect(() => {
+    if (!visible) return;
+
     if (item) {
       setName(item.name);
       setAmount(String(item.amount));
@@ -96,13 +102,13 @@ export const RecurringFormModal: React.FC<RecurringFormModalProps> = ({
       setIsSubscription(item.isSubscription);
       setFrequencyUnit(item.frequencyUnit);
       setFrequencyInterval(String(item.frequencyInterval || 1));
-      setBillingDay(item.billingDay ? String(item.billingDay) : '1');
+      setBillingDay(item.billingDay != null ? String(item.billingDay) : '');
       setAutoDeduct(item.autoDeduct);
+      setIsActive(item.isActive);
       setReminderDays(item.reminderDaysBefore ?? 1);
-      setStartDate(item.startDate ? new Date(item.startDate) : new Date());
-      setEndDate(item.endDate ? new Date(item.endDate) : null);
+      setStartDate(item.startDate != null ? new Date(item.startDate) : null);
+      setEndDate(item.endDate != null ? new Date(item.endDate) : null);
 
-      // Check if matches standard preset
       const isPreset = CADENCE_PRESETS.some(
         (p) => p.unit === item.frequencyUnit && p.interval === item.frequencyInterval && p.label !== 'CUSTOM'
       );
@@ -117,15 +123,32 @@ export const RecurringFormModal: React.FC<RecurringFormModalProps> = ({
       setIsSubscription(true);
       setFrequencyUnit('month');
       setFrequencyInterval('1');
-      setBillingDay(String(new Date().getDate()));
+      setBillingDay('');
       setAutoDeduct(true);
+      setIsActive(true);
       setReminderDays(1);
-      setStartDate(new Date());
+      setStartDate(null);
       setEndDate(null);
       setIsCustomCadence(false);
     }
+
+    setActiveDatePicker(null);
+    setWalletPickerOpen(false);
     setError(null);
-  }, [item, visible, wallets, categories]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [item, visible]);
+
+  useEffect(() => {
+    if (!visible || item) return;
+    if (!walletId && wallets.length > 0) {
+      const defaultWallet = wallets.find((w) => w.isDefault) || wallets[0];
+      if (defaultWallet) setWalletId(defaultWallet.id);
+    }
+    if (!categoryId && categories.length > 0) {
+      const defaultCategory = categories.find((c) => c.type === 'expense') || categories[0];
+      if (defaultCategory) setCategoryId(defaultCategory.id);
+    }
+  }, [visible, item, wallets, categories, walletId, categoryId]);
 
   const selectedWallet = useMemo(() => {
     return wallets.find((w) => w.id === walletId);
@@ -140,6 +163,21 @@ export const RecurringFormModal: React.FC<RecurringFormModalProps> = ({
     setIsCustomCadence(false);
     setFrequencyUnit(preset.unit);
     setFrequencyInterval(String(preset.interval));
+  };
+
+  const openDatePicker = (target: 'start' | 'end') => {
+    triggerHaptic('selection');
+    let initial: Date;
+    if (target === 'start') {
+      initial = startDate || new Date();
+    } else {
+      initial = endDate || startDate || new Date();
+      if (startDate && initial.getTime() < startDate.getTime()) {
+        initial = startDate;
+      }
+    }
+    setTempPickerDate(initial);
+    setActiveDatePicker(target);
   };
 
   const handleSave = async () => {
@@ -162,14 +200,31 @@ export const RecurringFormModal: React.FC<RecurringFormModalProps> = ({
       return;
     }
 
-    if (startDate && endDate && endDate.getTime() < startDate.getTime()) {
+    const normalizedStart = startDate ? startOfDay(startDate).getTime() : null;
+    const normalizedEnd = endDate ? endOfDay(endDate).getTime() : null;
+
+    if (normalizedStart !== null && normalizedEnd !== null && normalizedEnd < normalizedStart) {
       setError('End date cannot be earlier than start date');
       triggerHaptic('notificationError');
       return;
     }
 
     const numInterval = Math.max(1, parseInt(frequencyInterval, 10) || 1);
-    const parsedBillingDay = frequencyUnit === 'month' ? parseInt(billingDay, 10) || 1 : null;
+    const existingBillingDay = parseInt(billingDay, 10);
+    let parsedBillingDay: number | null = null;
+    if (frequencyUnit === 'month') {
+      if (startDate) {
+        parsedBillingDay = startDate.getDate();
+      } else if (
+        !isNaN(existingBillingDay) &&
+        existingBillingDay >= 1 &&
+        existingBillingDay <= 31
+      ) {
+        parsedBillingDay = existingBillingDay;
+      } else {
+        parsedBillingDay = new Date().getDate();
+      }
+    }
 
     try {
       setSaving(true);
@@ -183,11 +238,12 @@ export const RecurringFormModal: React.FC<RecurringFormModalProps> = ({
         frequencyUnit,
         frequencyInterval: numInterval,
         billingDay: parsedBillingDay,
-        startDate: startDate ? startDate.getTime() : (item?.startDate || Date.now()),
-        endDate: endDate ? endDate.getTime() : null,
+        startDate: normalizedStart,
+        endDate: normalizedEnd,
         autoDeduct,
         reminderDaysBefore: reminderDays,
         isSubscription,
+        isActive,
       });
 
       triggerHaptic('notificationSuccess');
@@ -367,7 +423,7 @@ export const RecurringFormModal: React.FC<RecurringFormModalProps> = ({
                     name={selectedWallet?.icon || 'wallet-outline'}
                     size={16}
                     color={themeColors.text}
-                    style={{ marginRight: 8 }}
+                    style={styles.walletChipIcon}
                   />
                   <Text style={[styles.walletChipText, { color: themeColors.text }]}>
                     {selectedWallet?.name || 'Select Wallet'}
@@ -462,10 +518,12 @@ export const RecurringFormModal: React.FC<RecurringFormModalProps> = ({
                           }}
                           style={[
                             styles.unitPill,
-                            {
-                              borderColor: isSel ? themeColors.text : themeColors.hairline,
-                              backgroundColor: isSel ? themeColors.text : 'transparent',
-                            },
+                            isSel
+                              ? {
+                                  borderColor: themeColors.text,
+                                  backgroundColor: themeColors.text,
+                                }
+                              : [styles.unitPillInactive, { borderColor: themeColors.hairline }],
                           ]}
                         >
                           <Text
@@ -489,16 +547,11 @@ export const RecurringFormModal: React.FC<RecurringFormModalProps> = ({
             {/* Start and End Dates (Optional) */}
             <View style={styles.datesRow}>
               {/* Start Date */}
-              <View style={[styles.fieldGroup, { flex: 1, marginRight: 8 }]}>
+              <View style={[styles.fieldGroup, styles.dateColLeft]}>
                 <Text style={[styles.fieldLabel, { color: themeColors.textMuted }]}>
                   START DATE (OPTIONAL)
                 </Text>
-                <TouchableOpacity
-                  activeOpacity={0.7}
-                  onPress={() => {
-                    triggerHaptic('selection');
-                    setActiveDatePicker('start');
-                  }}
+                <View
                   style={[
                     styles.dateChip,
                     {
@@ -507,12 +560,18 @@ export const RecurringFormModal: React.FC<RecurringFormModalProps> = ({
                     },
                   ]}
                 >
-                  <View style={styles.dateChipLeft}>
+                  <TouchableOpacity
+                    activeOpacity={0.7}
+                    onPress={() => openDatePicker('start')}
+                    style={styles.dateChipMain}
+                    accessibilityLabel="Select start date"
+                    accessibilityRole="button"
+                  >
                     <MaterialCommunityIcons
                       name="calendar-start"
                       size={16}
                       color={themeColors.text}
-                      style={{ marginRight: 6 }}
+                      style={styles.dateChipIcon}
                     />
                     <Text
                       style={[
@@ -523,32 +582,30 @@ export const RecurringFormModal: React.FC<RecurringFormModalProps> = ({
                     >
                       {startDate ? format(startDate, 'MMM d, yyyy') : 'Immediate'}
                     </Text>
-                  </View>
+                  </TouchableOpacity>
                   {startDate && (
                     <TouchableOpacity
-                      onPress={(e) => {
-                        e.stopPropagation();
+                      onPress={() => {
+                        triggerHaptic('selection');
                         setStartDate(null);
                       }}
                       hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      style={styles.clearDateBtn}
+                      accessibilityLabel="Clear start date"
+                      accessibilityRole="button"
                     >
                       <MaterialCommunityIcons name="close-circle" size={16} color={themeColors.textMuted} />
                     </TouchableOpacity>
                   )}
-                </TouchableOpacity>
+                </View>
               </View>
 
               {/* End Date */}
-              <View style={[styles.fieldGroup, { flex: 1, marginLeft: 8 }]}>
+              <View style={[styles.fieldGroup, styles.dateColRight]}>
                 <Text style={[styles.fieldLabel, { color: themeColors.textMuted }]}>
                   END DATE (OPTIONAL)
                 </Text>
-                <TouchableOpacity
-                  activeOpacity={0.7}
-                  onPress={() => {
-                    triggerHaptic('selection');
-                    setActiveDatePicker('end');
-                  }}
+                <View
                   style={[
                     styles.dateChip,
                     {
@@ -557,12 +614,18 @@ export const RecurringFormModal: React.FC<RecurringFormModalProps> = ({
                     },
                   ]}
                 >
-                  <View style={styles.dateChipLeft}>
+                  <TouchableOpacity
+                    activeOpacity={0.7}
+                    onPress={() => openDatePicker('end')}
+                    style={styles.dateChipMain}
+                    accessibilityLabel="Select end date"
+                    accessibilityRole="button"
+                  >
                     <MaterialCommunityIcons
                       name="calendar-end"
                       size={16}
                       color={themeColors.text}
-                      style={{ marginRight: 6 }}
+                      style={styles.dateChipIcon}
                     />
                     <Text
                       style={[
@@ -573,19 +636,22 @@ export const RecurringFormModal: React.FC<RecurringFormModalProps> = ({
                     >
                       {endDate ? format(endDate, 'MMM d, yyyy') : 'Indefinite'}
                     </Text>
-                  </View>
+                  </TouchableOpacity>
                   {endDate && (
                     <TouchableOpacity
-                      onPress={(e) => {
-                        e.stopPropagation();
+                      onPress={() => {
+                        triggerHaptic('selection');
                         setEndDate(null);
                       }}
                       hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      style={styles.clearDateBtn}
+                      accessibilityLabel="Clear end date"
+                      accessibilityRole="button"
                     >
                       <MaterialCommunityIcons name="close-circle" size={16} color={themeColors.textMuted} />
                     </TouchableOpacity>
                   )}
-                </TouchableOpacity>
+                </View>
               </View>
             </View>
 
@@ -618,6 +684,72 @@ export const RecurringFormModal: React.FC<RecurringFormModalProps> = ({
                 color={autoDeduct ? themeColors.text : themeColors.textMuted}
               />
             </TouchableOpacity>
+
+            {/* Active / Paused Toggle (Edit mode) */}
+            {isEditing && (
+              <TouchableOpacity
+                activeOpacity={0.8}
+                onPress={() => {
+                  triggerHaptic('selection');
+                  setIsActive(!isActive);
+                }}
+                style={[
+                  styles.toggleCard,
+                  {
+                    borderColor: themeColors.hairline,
+                    backgroundColor: themeColors.background,
+                  },
+                ]}
+                accessibilityLabel={isActive ? 'Pause commitment' : 'Resume commitment'}
+                accessibilityRole="button"
+              >
+                <View style={styles.toggleMeta}>
+                  <Text style={[styles.toggleTitle, { color: themeColors.text }]}>
+                    {isActive ? 'Active Commitment' : 'Paused Commitment'}
+                  </Text>
+                  <Text style={[styles.toggleSub, { color: themeColors.textMuted }]}>
+                    {isActive
+                      ? 'Scheduled occurrences and reminders are active'
+                      : 'Paused — stopped from recurring or triggering'}
+                  </Text>
+                </View>
+                <MaterialCommunityIcons
+                  name={isActive ? 'checkbox-marked' : 'checkbox-blank-outline'}
+                  size={22}
+                  color={isActive ? themeColors.text : themeColors.textMuted}
+                />
+              </TouchableOpacity>
+            )}
+
+            {/* Delete Commitment Action (Edit mode) */}
+            {isEditing && onDelete && item && (
+              <TouchableOpacity
+                activeOpacity={0.75}
+                onPress={() => {
+                  triggerHaptic('selection');
+                  onDelete(item);
+                }}
+                style={[
+                  styles.deleteCommitmentBtn,
+                  {
+                    borderColor: themeColors.error,
+                    backgroundColor: themeColors.background,
+                  },
+                ]}
+                accessibilityLabel="Delete commitment"
+                accessibilityRole="button"
+              >
+                <MaterialCommunityIcons
+                  name="trash-can-outline"
+                  size={16}
+                  color={themeColors.error}
+                  style={styles.deleteCommitmentIcon}
+                />
+                <Text style={[styles.deleteCommitmentText, { color: themeColors.error }]}>
+                  DELETE COMMITMENT
+                </Text>
+              </TouchableOpacity>
+            )}
           </ScrollView>
 
           {/* Footer */}
@@ -635,6 +767,8 @@ export const RecurringFormModal: React.FC<RecurringFormModalProps> = ({
             <TouchableOpacity
               onPress={handleSave}
               disabled={saving}
+              accessibilityLabel="Save commitment"
+              accessibilityRole="button"
               style={[
                 styles.saveBtn,
                 {
@@ -651,18 +785,14 @@ export const RecurringFormModal: React.FC<RecurringFormModalProps> = ({
         </View>
       </KeyboardAvoidingView>
 
-      {/* Wallet Selector Sub-Modal */}
-      <Modal
-        visible={walletPickerOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setWalletPickerOpen(false)}
-      >
-        <TouchableOpacity
-          activeOpacity={1}
-          onPress={() => setWalletPickerOpen(false)}
-          style={styles.modalBackdrop}
-        >
+      {/* Wallet Selector Sub-Overlay (sibling inside Modal, avoids nested Modal bugs) */}
+      {walletPickerOpen && (
+        <View style={styles.subOverlay}>
+          <TouchableOpacity
+            activeOpacity={1}
+            onPress={() => setWalletPickerOpen(false)}
+            style={styles.backdrop}
+          />
           <View
             style={[
               styles.modalSheet,
@@ -681,7 +811,7 @@ export const RecurringFormModal: React.FC<RecurringFormModalProps> = ({
               </TouchableOpacity>
             </View>
 
-            <ScrollView style={{ maxHeight: 280 }}>
+            <ScrollView style={styles.walletListScroll}>
               {wallets.map((w) => {
                 const isSelected = walletId === w.id;
                 return (
@@ -700,7 +830,7 @@ export const RecurringFormModal: React.FC<RecurringFormModalProps> = ({
                         name={w.icon || 'wallet-outline'}
                         size={16}
                         color={themeColors.text}
-                        style={{ marginRight: 10 }}
+                        style={styles.walletOptionIcon}
                       />
                       <Text style={[styles.pickerOptionName, { color: themeColors.text }]}>
                         {w.name}
@@ -714,80 +844,79 @@ export const RecurringFormModal: React.FC<RecurringFormModalProps> = ({
               })}
             </ScrollView>
           </View>
-        </TouchableOpacity>
-      </Modal>
+        </View>
+      )}
 
-      {/* Date Picker Sub-Modal for iOS */}
-      {Platform.OS === 'ios' && (
-        <Modal
-          visible={activeDatePicker !== null}
-          transparent
-          animationType="fade"
-          onRequestClose={() => setActiveDatePicker(null)}
-        >
+      {/* Date Picker Sub-Overlay for iOS */}
+      {Platform.OS === 'ios' && activeDatePicker !== null && (
+        <View style={styles.subOverlay}>
           <TouchableOpacity
             activeOpacity={1}
             onPress={() => setActiveDatePicker(null)}
-            style={styles.modalBackdrop}
+            style={styles.backdrop}
+          />
+          <View
+            style={[
+              styles.modalSheet,
+              styles.iosPickerSheet,
+              {
+                backgroundColor: themeColors.surface,
+                borderColor: themeColors.cardBorder,
+              },
+            ]}
           >
-            <View
-              style={[
-                styles.modalSheet,
-                {
-                  backgroundColor: themeColors.surface,
-                  borderColor: themeColors.cardBorder,
-                  paddingBottom: 24,
-                },
-              ]}
-            >
-              <View style={[styles.sheetHeader, { borderBottomColor: themeColors.hairline }]}>
-                <Text style={[styles.sheetTitle, { color: themeColors.text }]}>
-                  {activeDatePicker === 'start' ? 'SELECT START DATE' : 'SELECT END DATE'}
+            <View style={[styles.sheetHeader, { borderBottomColor: themeColors.hairline }]}>
+              <TouchableOpacity onPress={() => setActiveDatePicker(null)}>
+                <Text style={[styles.sheetCancelText, { color: themeColors.textMuted }]}>
+                  CANCEL
                 </Text>
-                <TouchableOpacity onPress={() => setActiveDatePicker(null)}>
-                  <Text style={[styles.sheetDoneText, { color: themeColors.text }]}>DONE</Text>
-                </TouchableOpacity>
-              </View>
-              <DateTimePicker
-                value={
-                  activeDatePicker === 'start'
-                    ? (startDate || new Date())
-                    : (endDate || startDate || new Date())
-                }
-                mode="date"
-                display="spinner"
-                minimumDate={activeDatePicker === 'end' ? (startDate || undefined) : undefined}
-                onChange={(_, selectedDate) => {
-                  if (selectedDate) {
-                    if (activeDatePicker === 'start') {
-                      setStartDate(selectedDate);
-                    } else {
-                      setEndDate(selectedDate);
-                    }
+              </TouchableOpacity>
+              <Text style={[styles.sheetTitle, { color: themeColors.text }]}>
+                {activeDatePicker === 'start' ? 'SELECT START DATE' : 'SELECT END DATE'}
+              </Text>
+              <TouchableOpacity
+                accessibilityLabel="Confirm date"
+                accessibilityRole="button"
+                onPress={() => {
+                  if (activeDatePicker === 'start') {
+                    setStartDate(tempPickerDate);
+                  } else {
+                    setEndDate(tempPickerDate);
                   }
+                  setActiveDatePicker(null);
                 }}
-                textColor={themeColors.text}
-              />
+              >
+                <Text style={[styles.sheetDoneText, { color: themeColors.text }]}>DONE</Text>
+              </TouchableOpacity>
             </View>
-          </TouchableOpacity>
-        </Modal>
+            <DateTimePicker
+              value={tempPickerDate}
+              mode="date"
+              display="spinner"
+              minimumDate={activeDatePicker === 'end' ? (startDate || undefined) : undefined}
+              onChange={(_, selectedDate) => {
+                if (selectedDate) {
+                  setTempPickerDate(selectedDate);
+                }
+              }}
+              textColor={themeColors.text}
+            />
+          </View>
+        </View>
       )}
 
       {/* Date Picker for Android */}
       {Platform.OS === 'android' && activeDatePicker !== null && (
         <DateTimePicker
-          value={
-            activeDatePicker === 'start'
-              ? (startDate || new Date())
-              : (endDate || startDate || new Date())
-          }
+          value={tempPickerDate}
           mode="date"
           display="default"
           minimumDate={activeDatePicker === 'end' ? (startDate || undefined) : undefined}
           onChange={(event, selectedDate) => {
+            const target = activeDatePicker;
             setActiveDatePicker(null);
             if (event.type === 'set' && selectedDate) {
-              if (activeDatePicker === 'start') {
+              if (target === 'start') {
                 setStartDate(selectedDate);
               } else {
                 setEndDate(selectedDate);
@@ -807,6 +936,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: 20,
     backgroundColor: 'rgba(0, 0, 0, 0.65)',
+  },
+  subOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(0, 0, 0, 0.6)',
+    justifyContent: 'center',
+    padding: 20,
+    zIndex: 20,
   },
   backdrop: {
     ...StyleSheet.absoluteFillObject,
@@ -891,6 +1027,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
   },
+  walletChipIcon: {
+    marginRight: 8,
+  },
   walletChipText: {
     fontSize: 13,
     fontWeight: '600',
@@ -942,6 +1081,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 2,
   },
+  unitPillInactive: {
+    backgroundColor: 'transparent',
+  },
   unitPillText: {
     fontSize: 9,
     fontWeight: '700',
@@ -966,6 +1108,24 @@ const styles = StyleSheet.create({
   },
   toggleSub: {
     fontSize: 11,
+  },
+  deleteCommitmentBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    height: 40,
+    borderWidth: 1,
+    borderRadius: 2,
+    marginTop: 6,
+    marginBottom: 10,
+  },
+  deleteCommitmentIcon: {
+    marginRight: 6,
+  },
+  deleteCommitmentText: {
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.8,
   },
   footer: {
     flexDirection: 'row',
@@ -999,16 +1159,19 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     letterSpacing: 0.8,
   },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.6)',
-    justifyContent: 'center',
-    padding: 20,
-  },
   modalSheet: {
     borderWidth: 1,
     borderRadius: borderRadius.xs,
     overflow: 'hidden',
+  },
+  iosPickerSheet: {
+    paddingBottom: 24,
+  },
+  walletListScroll: {
+    maxHeight: 280,
+  },
+  walletOptionIcon: {
+    marginRight: 10,
   },
   sheetHeader: {
     flexDirection: 'row',
@@ -1043,6 +1206,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     marginBottom: 16,
   },
+  dateColLeft: {
+    flex: 1,
+    marginRight: 8,
+  },
+  dateColRight: {
+    flex: 1,
+    marginLeft: 8,
+  },
   dateChip: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1050,16 +1221,30 @@ const styles = StyleSheet.create({
     height: 42,
     borderWidth: 1,
     borderRadius: 2,
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
   },
-  dateChipLeft: {
+  dateChipMain: {
     flexDirection: 'row',
     alignItems: 'center',
     flex: 1,
+    height: '100%',
+  },
+  dateChipIcon: {
+    marginRight: 6,
+  },
+  clearDateBtn: {
+    marginLeft: 6,
+    padding: 2,
   },
   dateChipText: {
     fontSize: 12,
     fontWeight: '600',
+    flexShrink: 1,
+  },
+  sheetCancelText: {
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.8,
   },
   sheetDoneText: {
     fontSize: 11,

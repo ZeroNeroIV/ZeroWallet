@@ -15,8 +15,9 @@ import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { StackNavigationProp } from '@react-navigation/stack';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
-import { format, differenceInDays } from 'date-fns';
+import { format, differenceInCalendarDays, startOfDay, endOfDay } from 'date-fns';
 import { useAuthStore } from '../../store/authStore';
+import { useAccountStore } from '../../store/accountStore';
 import { useNavigationTabStore } from '../../store/navigationTabStore';
 import { RecurringRepository } from '../../database/repositories/RecurringRepository';
 import { WalletRepository } from '../../database/repositories/WalletRepository';
@@ -46,6 +47,7 @@ interface EnrichedRecurringItem extends RecurringTransaction {
 export default function RecurringHubScreen() {
   const navigation = useNavigation<NavProp>();
   const { currentAccountId, currentUser } = useAuthStore();
+  const dataRevision = useAccountStore((s) => s.dataRevision);
   const themeColors = useThemeColors();
 
   const [items, setItems] = useState<EnrichedRecurringItem[]>([]);
@@ -89,7 +91,7 @@ export default function RecurringHubScreen() {
       const now = Date.now();
       const enriched: EnrichedRecurringItem[] = recurringList.map((r) => {
         const monthlyCost = recurringRepo.getMonthlyEquivalent(r);
-        const daysUntil = Math.ceil((r.nextRunDate - now) / (1000 * 60 * 60 * 24));
+        const daysUntil = differenceInCalendarDays(new Date(r.nextRunDate), new Date(now));
         return {
           ...r,
           category: r.categoryId ? catMap.get(r.categoryId) : undefined,
@@ -116,12 +118,12 @@ export default function RecurringHubScreen() {
     }, [loadData])
   );
 
-  // Reload when user switches to Recurring tab
+  // Reload when user switches to Recurring tab or ledger data changes
   useEffect(() => {
     if (activeTabIndex === 2) {
       loadData();
     }
-  }, [activeTabIndex, loadData]);
+  }, [activeTabIndex, dataRevision, loadData]);
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -134,12 +136,19 @@ export default function RecurringHubScreen() {
     let monthlyBurn = 0;
     let activeCount = 0;
     const now = Date.now();
+    const todayEnd = endOfDay(new Date(now)).getTime();
 
     for (const item of items) {
-      const isStarted = !item.startDate || item.startDate <= now;
-      const isNotEnded = !item.endDate || item.endDate >= now;
+      const isStarted =
+        !item.startDate ||
+        startOfDay(new Date(item.startDate)).getTime() <= todayEnd;
+      const isNotEnded =
+        !item.endDate ||
+        endOfDay(new Date(item.endDate)).getTime() >= now;
       if (item.isActive && isStarted && isNotEnded) {
-        monthlyBurn += item.monthlyCost;
+        if (item.type === 'expense') {
+          monthlyBurn += item.monthlyCost;
+        }
         activeCount++;
       }
     }
@@ -186,13 +195,22 @@ export default function RecurringHubScreen() {
               if (!currentAccountId) return;
               const txRepo = new TransactionRepository();
               const now = Date.now();
+              const txType = item.type === 'income' ? 'income' : 'expense';
+              let resolvedCategoryId = item.categoryId || '';
+              if (!resolvedCategoryId && currentUser) {
+                const catRepo = new CategoryRepository();
+                const typeCats = await catRepo.findByUserAndType(currentUser.id, txType);
+                resolvedCategoryId =
+                  typeCats[0]?.id ||
+                  (await catRepo.ensureTransferCategory(currentUser.id, txType)).id;
+              }
 
               // 1. Log transaction
               await txRepo.create({
                 accountId: currentAccountId,
-                type: item.type === 'income' ? 'income' : 'expense',
+                type: txType,
                 amount: item.amount,
-                categoryId: item.categoryId || '',
+                categoryId: resolvedCategoryId,
                 description: `${item.name} (Recurring Payment)`,
                 date: now,
                 vaultType: item.walletId as VaultType,
@@ -227,32 +245,46 @@ export default function RecurringHubScreen() {
   };
 
   const handleItemPress = (item: EnrichedRecurringItem) => {
+    const isEnded = Boolean(
+      item.endDate && endOfDay(new Date(item.endDate)).getTime() < Date.now()
+    );
+    const actions: Array<{
+      text: string;
+      style?: 'default' | 'cancel' | 'destructive';
+      onPress?: () => void;
+    }> = [];
+
+    if (item.isActive && !isEnded) {
+      actions.push({
+        text: 'Trigger Payment Now',
+        onPress: () => handleManualDeductNow(item),
+      });
+    }
+
+    actions.push(
+      {
+        text: 'Edit Commitment',
+        onPress: () => {
+          setEditingItem(item);
+          setFormModalVisible(true);
+        },
+      },
+      {
+        text: item.isActive ? 'Pause Commitment' : 'Resume Commitment',
+        onPress: () => handleToggleActive(item),
+      },
+      {
+        text: 'Delete Commitment',
+        style: 'destructive',
+        onPress: () => handleDeleteItem(item),
+      },
+      { text: 'Cancel', style: 'cancel' },
+    );
+
     Alert.alert(
       item.name,
       `${formatCurrency(item.amount, accountCurrency)} • ${formatCadenceText(item)}`,
-      [
-        {
-          text: 'Trigger Payment Now',
-          onPress: () => handleManualDeductNow(item),
-        },
-        {
-          text: 'Edit Commitment',
-          onPress: () => {
-            setEditingItem(item);
-            setFormModalVisible(true);
-          },
-        },
-        {
-          text: item.isActive ? 'Pause Commitment' : 'Resume Commitment',
-          onPress: () => handleToggleActive(item),
-        },
-        {
-          text: 'Delete Commitment',
-          style: 'destructive',
-          onPress: () => handleDeleteItem(item),
-        },
-        { text: 'Cancel', style: 'cancel' },
-      ]
+      actions
     );
   };
 
@@ -288,35 +320,69 @@ export default function RecurringHubScreen() {
     frequencyUnit: FrequencyUnit;
     frequencyInterval: number;
     billingDay?: number | null;
-    startDate: number;
+    startDate: number | null;
     endDate?: number | null;
     autoDeduct: boolean;
     reminderDaysBefore: number;
     isSubscription: boolean;
+    isActive?: boolean;
   }) => {
-    const nextRun = recurringRepo.calculateNextRunDate(
-      data.startDate,
-      data.frequencyUnit,
-      data.frequencyInterval,
-      data.billingDay
-    );
+    const nextStart =
+      data.startDate != null
+        ? startOfDay(new Date(data.startDate)).getTime()
+        : null;
 
     if (data.id) {
-      await recurringRepo.update(data.id, {
+      const existing =
+        (editingItem && editingItem.id === data.id ? editingItem : undefined) ??
+        items.find((i) => i.id === data.id);
+
+      const prevStart =
+        existing?.startDate != null
+          ? startOfDay(new Date(existing.startDate)).getTime()
+          : null;
+
+      const scheduleChanged =
+        !existing ||
+        prevStart !== nextStart ||
+        existing.frequencyUnit !== data.frequencyUnit ||
+        existing.frequencyInterval !== data.frequencyInterval ||
+        (existing.billingDay ?? null) !== (data.billingDay ?? null);
+
+      const updates: Partial<RecurringTransaction> = {
         name: data.name,
         amount: data.amount,
         walletId: data.walletId,
         categoryId: data.categoryId || null,
         frequencyUnit: data.frequencyUnit,
         frequencyInterval: data.frequencyInterval,
-        billingDay: data.billingDay,
-        startDate: data.startDate,
+        billingDay: data.billingDay ?? null,
+        startDate: nextStart,
         endDate: data.endDate ?? null,
         autoDeduct: data.autoDeduct,
         reminderDaysBefore: data.reminderDaysBefore,
         isSubscription: data.isSubscription,
-      });
+        ...(data.isActive !== undefined ? { isActive: data.isActive } : {}),
+      };
+
+      if (scheduleChanged) {
+        updates.nextRunDate = recurringRepo.resolveNextRunDate({
+          startDate: nextStart,
+          frequencyUnit: data.frequencyUnit,
+          frequencyInterval: data.frequencyInterval,
+          billingDay: data.billingDay,
+        });
+      }
+
+      await recurringRepo.update(data.id, updates);
     } else {
+      const nextRun = recurringRepo.resolveNextRunDate({
+        startDate: nextStart,
+        frequencyUnit: data.frequencyUnit,
+        frequencyInterval: data.frequencyInterval,
+        billingDay: data.billingDay,
+      });
+
       await recurringRepo.create({
         name: data.name,
         type: 'expense',
@@ -325,8 +391,8 @@ export default function RecurringHubScreen() {
         categoryId: data.categoryId || null,
         frequencyUnit: data.frequencyUnit,
         frequencyInterval: data.frequencyInterval,
-        billingDay: data.billingDay,
-        startDate: data.startDate,
+        billingDay: data.billingDay ?? null,
+        startDate: nextStart,
         endDate: data.endDate ?? null,
         nextRunDate: nextRun,
         autoDeduct: data.autoDeduct,
@@ -417,10 +483,7 @@ export default function RecurringHubScreen() {
 
       <ScrollView
         style={styles.scroll}
-        contentContainerStyle={[
-          styles.scrollContent,
-          { paddingBottom: Platform.OS === 'ios' ? 120 : 100 },
-        ]}
+        contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
@@ -496,7 +559,7 @@ export default function RecurringHubScreen() {
               name="plus"
               size={16}
               color={themeColors.background}
-              style={{ marginRight: 6 }}
+              style={styles.newCommitmentIcon}
             />
             <Text style={[styles.newCommitmentBtnText, { color: themeColors.background }]}>
               NEW COMMITMENT
@@ -566,10 +629,23 @@ export default function RecurringHubScreen() {
           ) : (
             filteredItems.map((item) => {
               const now = Date.now();
-              const isFutureStart = Boolean(item.startDate && item.startDate > now);
-              const isEnded = Boolean(item.endDate && item.endDate < now);
-              const isOverdue = !isFutureStart && !isEnded && item.daysUntilDue < 0;
-              const isDueSoon = !isFutureStart && !isEnded && item.daysUntilDue >= 0 && item.daysUntilDue <= 3;
+              const isPaused = !item.isActive;
+              const isFutureStart = Boolean(
+                item.startDate &&
+                  startOfDay(new Date(item.startDate)).getTime() >
+                    startOfDay(new Date(now)).getTime()
+              );
+              const isEnded = Boolean(
+                item.endDate &&
+                  endOfDay(new Date(item.endDate)).getTime() < now
+              );
+              const isOverdue = !isPaused && !isFutureStart && !isEnded && item.daysUntilDue < 0;
+              const isDueSoon =
+                !isPaused &&
+                !isFutureStart &&
+                !isEnded &&
+                item.daysUntilDue >= 0 &&
+                item.daysUntilDue <= 3;
 
               return (
                 <TouchableOpacity
@@ -581,8 +657,8 @@ export default function RecurringHubScreen() {
                     {
                       backgroundColor: themeColors.surface,
                       borderColor: themeColors.cardBorder,
-                      opacity: item.isActive && !isEnded ? 1 : 0.5,
                     },
+                    !(item.isActive && !isEnded) && styles.itemCardDimmed,
                   ]}
                 >
                   {/* Left: Icon Badge & Titles */}
@@ -638,7 +714,9 @@ export default function RecurringHubScreen() {
                       style={[
                         styles.duePill,
                         {
-                          borderColor: isEnded
+                          borderColor: isPaused
+                            ? themeColors.hairline
+                            : isEnded
                             ? themeColors.hairline
                             : isFutureStart
                             ? themeColors.hairline
@@ -654,7 +732,9 @@ export default function RecurringHubScreen() {
                         style={[
                           styles.duePillText,
                           {
-                            color: isEnded
+                            color: isPaused
+                              ? themeColors.textMuted
+                              : isEnded
                               ? themeColors.textMuted
                               : isFutureStart
                               ? themeColors.textMuted
@@ -666,7 +746,9 @@ export default function RecurringHubScreen() {
                           },
                         ]}
                       >
-                        {isEnded
+                        {isPaused
+                          ? 'PAUSED'
+                          : isEnded
                           ? 'ENDED'
                           : isFutureStart
                           ? `STARTS ${format(new Date(item.startDate!), 'MMM d')}`
@@ -692,8 +774,16 @@ export default function RecurringHubScreen() {
         wallets={wallets}
         categories={categories}
         currency={accountCurrency}
-        onClose={() => setFormModalVisible(false)}
+        onClose={() => {
+          setFormModalVisible(false);
+          setEditingItem(null);
+        }}
         onSave={handleSaveModal}
+        onDelete={(target) => {
+          setFormModalVisible(false);
+          setEditingItem(null);
+          handleDeleteItem(target as EnrichedRecurringItem);
+        }}
       />
     </View>
   );
@@ -742,6 +832,7 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     padding: 16,
+    paddingBottom: Platform.OS === 'ios' ? 120 : 100,
   },
   projectionsCard: {
     borderWidth: 1,
@@ -781,6 +872,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  newCommitmentIcon: {
+    marginRight: 6,
   },
   newCommitmentBtnText: {
     fontSize: 11,
@@ -829,6 +923,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     borderWidth: 1,
     borderRadius: borderRadius.xs,
+  },
+  itemCardDimmed: {
+    opacity: 0.5,
   },
   itemLeft: {
     flexDirection: 'row',

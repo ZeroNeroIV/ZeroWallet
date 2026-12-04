@@ -23,6 +23,10 @@ export abstract class BaseRepository<TEntity, TInput = Partial<TEntity>>
     return createQueryBuilder(this.tableName);
   }
 
+  protected normalizeValue(val: unknown): unknown {
+    return typeof val === 'boolean' ? (val ? 1 : 0) : val;
+  }
+
   // ============================================
   // Create (generic INSERT via field mappings)
   // Override in subclass if computed fields needed
@@ -37,7 +41,7 @@ export abstract class BaseRepository<TEntity, TInput = Partial<TEntity>>
     for (const mapping of this.fieldMappings) {
       const val = flat[mapping.field];
       if (val !== undefined) {
-        row[mapping.column] = val;
+        row[mapping.column] = this.normalizeValue(val);
       }
     }
     row.created_at = now;
@@ -62,7 +66,7 @@ export abstract class BaseRepository<TEntity, TInput = Partial<TEntity>>
       for (const mapping of this.fieldMappings) {
         const val = flat[mapping.field];
         if (val !== undefined) {
-          row[mapping.column] = val;
+          row[mapping.column] = this.normalizeValue(val);
         }
       }
       row.created_at = now;
@@ -90,13 +94,13 @@ export abstract class BaseRepository<TEntity, TInput = Partial<TEntity>>
     for (const mapping of this.fieldMappings) {
       const val = data[mapping.field];
       if (val !== undefined) {
-        row[mapping.column] = val;
+        row[mapping.column] = this.normalizeValue(val);
       }
     }
 
     if (extraColumns) {
       for (const [col, val] of Object.entries(extraColumns)) {
-        row[col] = val;
+        row[col] = this.normalizeValue(val);
       }
     }
 
@@ -148,7 +152,7 @@ export abstract class BaseRepository<TEntity, TInput = Partial<TEntity>>
 
     for (const mapping of this.fieldMappings) {
       if (flat[mapping.field] !== undefined) {
-        updateValues[mapping.column] = flat[mapping.field];
+        updateValues[mapping.column] = this.normalizeValue(flat[mapping.field]);
       }
     }
 

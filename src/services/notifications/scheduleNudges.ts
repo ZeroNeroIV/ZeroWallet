@@ -531,6 +531,12 @@ export async function scheduleDueReminders(accountId: string): Promise<void> {
       const subs = await new SubscriptionRepository().findActiveByAccount(accountId);
       const daysBefore = Math.max(0, notificationSettings.subscriptionDaysBefore);
       for (const sub of subs) {
+        if ((sub.startDate && sub.startDate > now) || (sub.endDate && sub.endDate < now)) {
+          if (typeof notifee.cancelNotification === 'function') {
+            await notifee.cancelNotification(`subscription-reminder-${sub.id}`);
+          }
+          continue;
+        }
         const daysUntil = Math.max(0, Math.ceil((sub.nextProcessing - now) / msPerDay));
         // daysBefore = 0 means same-day only; N means N days ahead or sooner
         if (daysUntil <= daysBefore) {
@@ -544,6 +550,12 @@ export async function scheduleDueReminders(accountId: string): Promise<void> {
       const expenses = await new RecurringExpenseRepository().findActiveByAccount(accountId);
       const daysBefore = Math.max(0, notificationSettings.recurringDaysBefore);
       for (const expense of expenses) {
+        if ((expense.startDate && expense.startDate > now) || (expense.endDate && expense.endDate < now)) {
+          if (typeof notifee.cancelNotification === 'function') {
+            await notifee.cancelNotification(`recurring-reminder-${expense.id}`);
+          }
+          continue;
+        }
         const daysUntil = Math.max(0, Math.ceil((expense.nextOccurrence - now) / msPerDay));
         if (daysUntil <= daysBefore) {
           await scheduleRecurringReminder(expense.id, expense.name, expense.amount, daysUntil);

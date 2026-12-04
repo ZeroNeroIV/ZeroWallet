@@ -1,5 +1,5 @@
 // DashboardService — facade that encapsulates all data-loading for DashboardScreen
-import { startOfDay, endOfDay, subDays, subMonths, startOfMonth, endOfMonth, format } from 'date-fns';
+import { startOfDay, endOfDay, subDays, subMonths, startOfMonth, endOfMonth, format, differenceInCalendarDays } from 'date-fns';
 import { TransactionRepository } from '../database/repositories/TransactionRepository';
 import { CategoryRepository } from '../database/repositories/CategoryRepository';
 import { GoalRepository } from '../database/repositories/GoalRepository';
@@ -10,7 +10,6 @@ import { AccountRepository } from '../database/repositories/AccountRepository';
 import { WalletRepository } from '../database/repositories/WalletRepository';
 import { executeSql } from '../database';
 import { calculateVaultBalances, type VaultBalances } from '../utils/balanceCalculator';
-import { calculateGoalProgress } from '../utils/goalUtils';
 import { type Transaction, type Category, type Goal, type Debt, type Wallet } from '../types/models';
 import { logger } from '../utils/logger';
 
@@ -408,17 +407,23 @@ export class DashboardService {
         amount: number;
         next_run_date: number;
       }>(
-        `SELECT id, name, amount, next_run_date
-         FROM recurring_transactions
-         WHERE is_active = 1 AND next_run_date >= ?
-         ORDER BY next_run_date ASC LIMIT 1`,
-        [now - 86400000],
+        `SELECT r.id, r.name, r.amount, r.next_run_date
+         FROM recurring_transactions r
+         JOIN wallets w ON w.id = r.wallet_id
+         WHERE w.account_id = ?
+           AND r.is_active = 1
+           AND (r.end_date IS NULL OR r.end_date >= ?)
+           AND r.next_run_date >= ?
+         ORDER BY r.next_run_date ASC LIMIT 1`,
+        [this.accountId, now, now - 86400000],
       );
 
       if (rows.length === 0) return null;
       const item = rows[0];
-      const diffMs = item.next_run_date - now;
-      const daysUntil = Math.max(0, Math.ceil(diffMs / (1000 * 60 * 60 * 24)));
+      const daysUntil = Math.max(
+        0,
+        differenceInCalendarDays(new Date(item.next_run_date), new Date(now))
+      );
       return {
         id: item.id,
         name: item.name,

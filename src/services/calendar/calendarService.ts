@@ -5,12 +5,14 @@ import {
   startOfDay,
   endOfDay,
   isToday,
+  addDays,
+  addWeeks,
   addMonths,
   subMonths,
   format,
   getDaysInMonth,
   getDay,
-  differenceInDays,
+  differenceInCalendarDays,
 } from 'date-fns';
 import { TransactionRepository } from '../../database/repositories/TransactionRepository';
 import { CategoryRepository } from '../../database/repositories/CategoryRepository';
@@ -26,7 +28,6 @@ import type {
   Subscription,
   RecurringExpense,
   Category,
-  Wallet,
   VaultType,
 } from '../../types/models';
 
@@ -205,13 +206,15 @@ export class CalendarService {
     const todayStartMs = startOfDay(new Date()).getTime();
     const todayEndMs = endOfDay(new Date()).getTime();
 
-    // Set of IDs already handled to prevent duplication between unified and legacy tables
+    // Set of IDs and titles already handled to prevent duplication (including paused items)
+    const handledIds = new Set<string>();
     const handledTitles = new Set<string>();
 
     // 4. Project occurrences of Unified Recurring Transactions (both subscriptions & recurring bills)
     for (const rec of recurringList) {
-      if (!rec.isActive) continue;
+      handledIds.add(rec.id);
       handledTitles.add(rec.name.toLowerCase().trim());
+      if (!rec.isActive) continue;
 
       const occurrences = this.calculateOccurrencesInMonth(rec, monthStart, monthEnd);
 
@@ -238,8 +241,8 @@ export class CalendarService {
         const daysUntil = isDueToday
           ? 0
           : isPast
-          ? -differenceInDays(new Date(), occDate)
-          : differenceInDays(occDate, new Date());
+          ? -differenceInCalendarDays(new Date(), occDate)
+          : differenceInCalendarDays(occDate, new Date());
 
         const isSub = rec.isSubscription;
 
@@ -267,16 +270,22 @@ export class CalendarService {
       }
     }
 
-    // 5. Process Legacy Subscriptions (if any not already in handledTitles)
+    // 5. Process Legacy Subscriptions (if any not already in handledIds/handledTitles)
     for (const sub of legacySubs) {
-      if (!sub.isActive) continue;
-      if (handledTitles.has(sub.name.toLowerCase().trim())) continue;
+      if (handledIds.has(sub.id) || handledTitles.has(sub.name.toLowerCase().trim())) continue;
+      handledIds.add(sub.id);
       handledTitles.add(sub.name.toLowerCase().trim());
+      if (!sub.isActive) continue;
 
       const daysInTargetMonth = getDaysInMonth(monthStart);
       const effectiveDay = Math.min(sub.billingDay, daysInTargetMonth);
       const occDate = new Date(monthStart.getFullYear(), monthStart.getMonth(), effectiveDay, 12, 0, 0);
       const occMs = occDate.getTime();
+      const subStartBound = sub.startDate != null ? startOfDay(new Date(sub.startDate)).getTime() : null;
+      const subEndBound = sub.endDate != null ? endOfDay(new Date(sub.endDate)).getTime() : null;
+      if (subStartBound !== null && occMs < subStartBound) continue;
+      if (subEndBound !== null && occMs > subEndBound) continue;
+
       const dateKey = format(occDate, 'yyyy-MM-dd');
 
       const isPast = occMs < todayStartMs;
@@ -287,8 +296,8 @@ export class CalendarService {
       const daysUntil = isDueToday
         ? 0
         : isPast
-        ? -differenceInDays(new Date(), occDate)
-        : differenceInDays(occDate, new Date());
+        ? -differenceInCalendarDays(new Date(), occDate)
+        : differenceInCalendarDays(occDate, new Date());
 
       const item: CalendarItem = {
         id: `legacy-sub-${sub.id}-${dateKey}`,
@@ -314,9 +323,10 @@ export class CalendarService {
 
     // 6. Process Legacy Recurring Expenses (if any not already handled)
     for (const rec of legacyRecs) {
-      if (!rec.isActive) continue;
-      if (handledTitles.has(rec.name.toLowerCase().trim())) continue;
+      if (handledIds.has(rec.id) || handledTitles.has(rec.name.toLowerCase().trim())) continue;
+      handledIds.add(rec.id);
       handledTitles.add(rec.name.toLowerCase().trim());
+      if (!rec.isActive) continue;
 
       const occurrences = this.calculateLegacyRecOccurrencesInMonth(rec, monthStart, monthEnd);
 
@@ -332,8 +342,8 @@ export class CalendarService {
         const daysUntil = isDueToday
           ? 0
           : isPast
-          ? -differenceInDays(new Date(), occDate)
-          : differenceInDays(occDate, new Date());
+          ? -differenceInCalendarDays(new Date(), occDate)
+          : differenceInCalendarDays(occDate, new Date());
 
         const item: CalendarItem = {
           id: `legacy-rec-${rec.id}-${dateKey}`,
@@ -523,23 +533,42 @@ export class CalendarService {
     const monthStartMs = monthStart.getTime();
     const monthEndMs = monthEnd.getTime();
 
-    if (item.startDate > monthEndMs) return dates;
-    if (item.endDate && item.endDate < monthStartMs) return dates;
+    const startBoundMs =
+      item.startDate != null ? startOfDay(new Date(item.startDate)).getTime() : null;
+    const endBoundMs =
+      item.endDate != null ? endOfDay(new Date(item.endDate)).getTime() : null;
+
+    if (startBoundMs !== null && startBoundMs > monthEndMs) return dates;
+    if (endBoundMs !== null && endBoundMs < monthStartMs) return dates;
 
     const interval = Math.max(1, item.frequencyInterval || 1);
-    const startDate = new Date(item.startDate);
+    const anchorDate = startOfDay(
+      new Date(item.startDate ?? item.nextRunDate ?? item.createdAt)
+    );
+    const anchorNoon = new Date(
+      anchorDate.getFullYear(),
+      anchorDate.getMonth(),
+      anchorDate.getDate(),
+      12,
+      0,
+      0
+    );
+
+    const withinBounds = (ms: number) =>
+      (startBoundMs === null || ms >= startBoundMs) &&
+      (endBoundMs === null || ms <= endBoundMs);
 
     switch (item.frequencyUnit) {
       case 'month': {
         const diffMonths =
-          (monthStart.getFullYear() - startDate.getFullYear()) * 12 +
-          (monthStart.getMonth() - startDate.getMonth());
+          (monthStart.getFullYear() - anchorDate.getFullYear()) * 12 +
+          (monthStart.getMonth() - anchorDate.getMonth());
 
         if (diffMonths >= 0 && diffMonths % interval === 0) {
           const targetDay =
             item.billingDay && item.billingDay >= 1 && item.billingDay <= 31
               ? item.billingDay
-              : startDate.getDate();
+              : anchorDate.getDate();
           const daysInMonth = getDaysInMonth(monthStart);
           const effectiveDay = Math.min(targetDay, daysInMonth);
           const occDate = new Date(
@@ -551,10 +580,7 @@ export class CalendarService {
             0
           );
 
-          if (
-            occDate.getTime() >= item.startDate &&
-            (!item.endDate || occDate.getTime() <= item.endDate)
-          ) {
+          if (withinBounds(occDate.getTime())) {
             dates.push(occDate);
           }
         }
@@ -562,50 +588,56 @@ export class CalendarService {
       }
 
       case 'week': {
-        const intervalMs = interval * 7 * 24 * 60 * 60 * 1000;
-        let currMs = item.startDate;
+        let curr = anchorNoon;
 
-        if (currMs < monthStartMs) {
-          const elapsed = monthStartMs - currMs;
-          const skipCount = Math.floor(elapsed / intervalMs);
-          currMs += skipCount * intervalMs;
-          if (currMs < monthStartMs) currMs += intervalMs;
+        if (curr.getTime() < monthStartMs) {
+          const daysBehind = differenceInCalendarDays(monthStart, curr);
+          const skipCount = Math.floor(daysBehind / (interval * 7));
+          if (skipCount > 0) {
+            curr = addWeeks(curr, skipCount * interval);
+          }
+          while (curr.getTime() < monthStartMs) {
+            curr = addWeeks(curr, interval);
+          }
         }
 
-        while (currMs <= monthEndMs) {
-          if (!item.endDate || currMs <= item.endDate) {
-            dates.push(new Date(currMs));
+        while (curr.getTime() <= monthEndMs) {
+          if (withinBounds(curr.getTime())) {
+            dates.push(curr);
           }
-          currMs += intervalMs;
+          curr = addWeeks(curr, interval);
         }
         break;
       }
 
       case 'day': {
-        const intervalMs = interval * 24 * 60 * 60 * 1000;
-        let currMs = item.startDate;
+        let curr = anchorNoon;
 
-        if (currMs < monthStartMs) {
-          const elapsed = monthStartMs - currMs;
-          const skipCount = Math.floor(elapsed / intervalMs);
-          currMs += skipCount * intervalMs;
-          if (currMs < monthStartMs) currMs += intervalMs;
+        if (curr.getTime() < monthStartMs) {
+          const daysBehind = differenceInCalendarDays(monthStart, curr);
+          const skipCount = Math.floor(daysBehind / interval);
+          if (skipCount > 0) {
+            curr = addDays(curr, skipCount * interval);
+          }
+          while (curr.getTime() < monthStartMs) {
+            curr = addDays(curr, interval);
+          }
         }
 
-        while (currMs <= monthEndMs) {
-          if (!item.endDate || currMs <= item.endDate) {
-            dates.push(new Date(currMs));
+        while (curr.getTime() <= monthEndMs) {
+          if (withinBounds(curr.getTime())) {
+            dates.push(curr);
           }
-          currMs += intervalMs;
+          curr = addDays(curr, interval);
         }
         break;
       }
 
       case 'year': {
-        if (startDate.getMonth() === monthStart.getMonth()) {
-          const yearDiff = monthStart.getFullYear() - startDate.getFullYear();
+        if (anchorDate.getMonth() === monthStart.getMonth()) {
+          const yearDiff = monthStart.getFullYear() - anchorDate.getFullYear();
           if (yearDiff >= 0 && yearDiff % interval === 0) {
-            const effectiveDay = Math.min(startDate.getDate(), getDaysInMonth(monthStart));
+            const effectiveDay = Math.min(anchorDate.getDate(), getDaysInMonth(monthStart));
             const occDate = new Date(
               monthStart.getFullYear(),
               monthStart.getMonth(),
@@ -615,10 +647,7 @@ export class CalendarService {
               0
             );
 
-            if (
-              occDate.getTime() >= item.startDate &&
-              (!item.endDate || occDate.getTime() <= item.endDate)
-            ) {
+            if (withinBounds(occDate.getTime())) {
               dates.push(occDate);
             }
           }
@@ -639,54 +668,97 @@ export class CalendarService {
     monthEnd: Date
   ): Date[] {
     const dates: Date[] = [];
+    const monthStartMs = monthStart.getTime();
+    const monthEndMs = monthEnd.getTime();
+
+    const startBoundMs =
+      rec.startDate != null ? startOfDay(new Date(rec.startDate)).getTime() : null;
+    const endBoundMs =
+      rec.endDate != null ? endOfDay(new Date(rec.endDate)).getTime() : null;
+
+    if (startBoundMs !== null && startBoundMs > monthEndMs) return dates;
+    if (endBoundMs !== null && endBoundMs < monthStartMs) return dates;
+
     const interval = Math.max(1, rec.interval || 1);
-    const startDate = new Date(rec.createdAt || rec.nextOccurrence);
+    const anchorDate = startOfDay(
+      new Date(rec.startDate ?? rec.nextOccurrence ?? rec.createdAt)
+    );
+    const anchorNoon = new Date(
+      anchorDate.getFullYear(),
+      anchorDate.getMonth(),
+      anchorDate.getDate(),
+      12,
+      0,
+      0
+    );
+
+    const withinBounds = (ms: number) =>
+      (startBoundMs === null || ms >= startBoundMs) &&
+      (endBoundMs === null || ms <= endBoundMs);
 
     switch (rec.frequency) {
       case 'monthly': {
         const diffMonths =
-          (monthStart.getFullYear() - startDate.getFullYear()) * 12 +
-          (monthStart.getMonth() - startDate.getMonth());
+          (monthStart.getFullYear() - anchorDate.getFullYear()) * 12 +
+          (monthStart.getMonth() - anchorDate.getMonth());
         if (diffMonths >= 0 && diffMonths % interval === 0) {
-          const day = Math.min(startDate.getDate(), getDaysInMonth(monthStart));
-          dates.push(new Date(monthStart.getFullYear(), monthStart.getMonth(), day, 12, 0, 0));
+          const day = Math.min(anchorDate.getDate(), getDaysInMonth(monthStart));
+          const occDate = new Date(monthStart.getFullYear(), monthStart.getMonth(), day, 12, 0, 0);
+          if (withinBounds(occDate.getTime())) {
+            dates.push(occDate);
+          }
         }
         break;
       }
       case 'weekly': {
-        const intervalMs = interval * 7 * 24 * 60 * 60 * 1000;
-        let currMs = startDate.getTime();
-        if (currMs < monthStart.getTime()) {
-          const elapsed = monthStart.getTime() - currMs;
-          currMs += Math.floor(elapsed / intervalMs) * intervalMs;
-          if (currMs < monthStart.getTime()) currMs += intervalMs;
+        let curr = anchorNoon;
+        if (curr.getTime() < monthStartMs) {
+          const daysBehind = differenceInCalendarDays(monthStart, curr);
+          const skipCount = Math.floor(daysBehind / (interval * 7));
+          if (skipCount > 0) {
+            curr = addWeeks(curr, skipCount * interval);
+          }
+          while (curr.getTime() < monthStartMs) {
+            curr = addWeeks(curr, interval);
+          }
         }
-        while (currMs <= monthEnd.getTime()) {
-          dates.push(new Date(currMs));
-          currMs += intervalMs;
+        while (curr.getTime() <= monthEndMs) {
+          if (withinBounds(curr.getTime())) {
+            dates.push(curr);
+          }
+          curr = addWeeks(curr, interval);
         }
         break;
       }
       case 'daily': {
-        const intervalMs = interval * 24 * 60 * 60 * 1000;
-        let currMs = startDate.getTime();
-        if (currMs < monthStart.getTime()) {
-          const elapsed = monthStart.getTime() - currMs;
-          currMs += Math.floor(elapsed / intervalMs) * intervalMs;
-          if (currMs < monthStart.getTime()) currMs += intervalMs;
+        let curr = anchorNoon;
+        if (curr.getTime() < monthStartMs) {
+          const daysBehind = differenceInCalendarDays(monthStart, curr);
+          const skipCount = Math.floor(daysBehind / interval);
+          if (skipCount > 0) {
+            curr = addDays(curr, skipCount * interval);
+          }
+          while (curr.getTime() < monthStartMs) {
+            curr = addDays(curr, interval);
+          }
         }
-        while (currMs <= monthEnd.getTime()) {
-          dates.push(new Date(currMs));
-          currMs += intervalMs;
+        while (curr.getTime() <= monthEndMs) {
+          if (withinBounds(curr.getTime())) {
+            dates.push(curr);
+          }
+          curr = addDays(curr, interval);
         }
         break;
       }
       case 'yearly': {
-        if (startDate.getMonth() === monthStart.getMonth()) {
-          const yearDiff = monthStart.getFullYear() - startDate.getFullYear();
+        if (anchorDate.getMonth() === monthStart.getMonth()) {
+          const yearDiff = monthStart.getFullYear() - anchorDate.getFullYear();
           if (yearDiff >= 0 && yearDiff % interval === 0) {
-            const day = Math.min(startDate.getDate(), getDaysInMonth(monthStart));
-            dates.push(new Date(monthStart.getFullYear(), monthStart.getMonth(), day, 12, 0, 0));
+            const day = Math.min(anchorDate.getDate(), getDaysInMonth(monthStart));
+            const occDate = new Date(monthStart.getFullYear(), monthStart.getMonth(), day, 12, 0, 0);
+            if (withinBounds(occDate.getTime())) {
+              dates.push(occDate);
+            }
           }
         }
         break;

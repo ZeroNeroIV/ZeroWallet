@@ -87,6 +87,10 @@ async function applyMigration(
       await migration_v13(database);
       break;
 
+    case 14:
+      await migration_v14(database);
+      break;
+
     default:
       console.warn(`[Migrations] No migration defined for version ${version}`);
   }
@@ -814,5 +818,146 @@ async function migration_v13(database: SQLite.SQLiteDatabase): Promise<void> {
 
   console.log('[Migration v13] Successfully applied migration v13');
 }
+
+/**
+ * Migration v14:
+ * 1. Rebuild recurring_transactions if start_date was created with NOT NULL (from v12),
+ *    making start_date nullable so clearing a start date ("Immediate") succeeds.
+ * 2. Normalize any string booleans ('true'/'false') stored in INTEGER boolean columns to 1/0.
+ */
+export async function migration_v14(database: SQLite.SQLiteDatabase): Promise<void> {
+  console.log('[Migration v14] Ensuring recurring_transactions.start_date is nullable and normalizing booleans');
+
+  // 1. Recover from interrupted rebuild if needed
+  try {
+    const [backupCheck] = await database.executeSql(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='recurring_transactions_backup';"
+    );
+    const [liveCheck] = await database.executeSql(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='recurring_transactions';"
+    );
+    if (backupCheck.rows.length > 0 && liveCheck.rows.length === 0) {
+      console.log('[Migration v14] Restoring interrupted rebuild of recurring_transactions from backup');
+      await database.executeSql('ALTER TABLE recurring_transactions_backup RENAME TO recurring_transactions;');
+    } else if (backupCheck.rows.length > 0) {
+      await database.executeSql('DROP TABLE recurring_transactions_backup;');
+    }
+  } catch (recoverErr) {
+    console.warn('[Migration v14] Recovery check failed for recurring_transactions:', recoverErr);
+  }
+
+  // 2. Check whether recurring_transactions.start_date has NOT NULL
+  const [defRows] = await database.executeSql(
+    "SELECT sql FROM sqlite_master WHERE type='table' AND name='recurring_transactions';"
+  );
+
+  if (defRows && defRows.rows.length > 0) {
+    const tableSql: string = defRows.rows.item(0)?.sql ?? '';
+    if (/start_date\s+INTEGER\s+NOT\s+NULL/i.test(tableSql)) {
+      await database.executeSql('DROP TABLE IF EXISTS recurring_transactions_new;');
+      await database.executeSql(`
+        CREATE TABLE recurring_transactions_new (
+          id TEXT PRIMARY KEY,
+          wallet_id TEXT NOT NULL,
+          destination_wallet_id TEXT,
+          name TEXT NOT NULL,
+          type TEXT NOT NULL CHECK(type IN ('expense', 'income', 'transfer')),
+          amount REAL NOT NULL,
+          category_id TEXT,
+          frequency_unit TEXT NOT NULL CHECK(frequency_unit IN ('day', 'week', 'month', 'year')),
+          frequency_interval INTEGER NOT NULL DEFAULT 1,
+          billing_day INTEGER,
+          start_date INTEGER,
+          end_date INTEGER,
+          next_run_date INTEGER NOT NULL,
+          last_run_date INTEGER,
+          auto_deduct INTEGER NOT NULL DEFAULT 1,
+          reminder_days_before INTEGER NOT NULL DEFAULT 1,
+          is_subscription INTEGER NOT NULL DEFAULT 0,
+          is_active INTEGER NOT NULL DEFAULT 1,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+      `);
+
+      await database.executeSql(`
+        INSERT INTO recurring_transactions_new (
+          id, wallet_id, destination_wallet_id, name, type, amount, category_id,
+          frequency_unit, frequency_interval, billing_day, start_date, end_date,
+          next_run_date, last_run_date, auto_deduct, reminder_days_before,
+          is_subscription, is_active, created_at, updated_at
+        )
+        SELECT
+          id, wallet_id, destination_wallet_id, name, type, amount, category_id,
+          frequency_unit, frequency_interval, billing_day, start_date, end_date,
+          next_run_date, last_run_date,
+          CASE WHEN auto_deduct IN (1, '1', 'true', 'TRUE') THEN 1 ELSE 0 END,
+          reminder_days_before,
+          CASE WHEN is_subscription IN (1, '1', 'true', 'TRUE') THEN 1 ELSE 0 END,
+          CASE WHEN is_active IN (1, '1', 'true', 'TRUE') THEN 1 ELSE 0 END,
+          created_at, updated_at
+        FROM recurring_transactions;
+      `);
+
+      await database.executeSql('DROP TABLE IF EXISTS recurring_transactions_backup;');
+      await database.executeSql('ALTER TABLE recurring_transactions RENAME TO recurring_transactions_backup;');
+      await database.executeSql('ALTER TABLE recurring_transactions_new RENAME TO recurring_transactions;');
+      await database.executeSql('CREATE INDEX IF NOT EXISTS idx_recurring_tx_wallet ON recurring_transactions(wallet_id);');
+      await database.executeSql('CREATE INDEX IF NOT EXISTS idx_recurring_tx_next ON recurring_transactions(next_run_date);');
+      await database.executeSql('CREATE INDEX IF NOT EXISTS idx_recurring_tx_active ON recurring_transactions(is_active);');
+
+      const [verifyRows] = await database.executeSql(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='recurring_transactions';"
+      );
+      const newTableSql: string = verifyRows?.rows?.length > 0 ? (verifyRows.rows.item(0)?.sql ?? '') : '';
+      if (/start_date\s+INTEGER\s+NOT\s+NULL/i.test(newTableSql)) {
+        throw new Error('[Migration v14] Verification failed: start_date still has NOT NULL constraint');
+      }
+
+      await database.executeSql('DROP TABLE recurring_transactions_backup;');
+      console.log('[Migration v14] Rebuilt recurring_transactions with nullable start_date');
+    }
+  }
+
+  // 3. Normalize any string booleans across recurring tables
+  try {
+    await database.executeSql(`
+      UPDATE recurring_transactions
+      SET auto_deduct = CASE WHEN auto_deduct IN (1, '1', 'true', 'TRUE') THEN 1 ELSE 0 END,
+          is_subscription = CASE WHEN is_subscription IN (1, '1', 'true', 'TRUE') THEN 1 ELSE 0 END,
+          is_active = CASE WHEN is_active IN (1, '1', 'true', 'TRUE') THEN 1 ELSE 0 END
+      WHERE typeof(auto_deduct) = 'text'
+         OR typeof(is_subscription) = 'text'
+         OR typeof(is_active) = 'text';
+    `);
+  } catch (err) {
+    console.warn('[Migration v14] recurring_transactions boolean normalization notice:', err);
+  }
+
+  try {
+    await database.executeSql(`
+      UPDATE subscriptions
+      SET is_active = CASE WHEN is_active IN (1, '1', 'true', 'TRUE') THEN 1 ELSE 0 END
+      WHERE typeof(is_active) = 'text';
+    `);
+  } catch (err) {
+    console.warn('[Migration v14] subscriptions boolean normalization notice:', err);
+  }
+
+  try {
+    await database.executeSql(`
+      UPDATE recurring_expenses
+      SET is_active = CASE WHEN is_active IN (1, '1', 'true', 'TRUE') THEN 1 ELSE 0 END,
+          auto_deduct = CASE WHEN auto_deduct IN (1, '1', 'true', 'TRUE') THEN 1 ELSE 0 END
+      WHERE typeof(is_active) = 'text'
+         OR typeof(auto_deduct) = 'text';
+    `);
+  } catch (err) {
+    console.warn('[Migration v14] recurring_expenses boolean normalization notice:', err);
+  }
+
+  console.log('[Migration v14] Successfully applied migration v14');
+}
+
 
 

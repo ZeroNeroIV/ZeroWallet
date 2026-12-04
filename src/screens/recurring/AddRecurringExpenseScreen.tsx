@@ -14,7 +14,7 @@
  *   - Navigates back on success
  */
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
@@ -22,7 +22,6 @@ import {
   ScrollView,
   Alert,
   TouchableOpacity,
-  Modal,
   Platform,
 } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
@@ -30,6 +29,7 @@ import type { StackNavigationProp } from '@react-navigation/stack';
 import type { RouteProp } from '@react-navigation/native';
 import type { MainStackParamList } from '../../types/navigation';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
+import { startOfDay, endOfDay } from 'date-fns';
 import { Input } from '../../components/forms/Input';
 import { Button } from '../../components/forms/Button';
 import { AmountInput } from '../../components/forms/AmountInput';
@@ -91,7 +91,6 @@ export default function AddRecurringExpenseScreen() {
   const [endDate, setEndDate] = useState<Date | null>(null);
   const [isActive, setIsActive] = useState(true);
   const [autoDeduct, setAutoDeduct] = useState(false);
-  const [showCategoryPicker, setShowCategoryPicker] = useState(false);
   const [showIntervalPicker, setShowIntervalPicker] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errors, setErrors] = useState<{ name?: string; amount?: string }>({});
@@ -103,7 +102,7 @@ export default function AddRecurringExpenseScreen() {
     if (wallets.length > 0 && !wallets.some((w) => w.id === selectedVault)) {
       setSelectedVault(wallets[0].id);
     }
-  }, [wallets]);
+  }, [wallets, selectedVault]);
 
   const styles = useMemo(() => createStyles(themeColors), [themeColors]);
 
@@ -124,13 +123,7 @@ export default function AddRecurringExpenseScreen() {
     loadCategories();
   }, [currentUser]);
 
-  useEffect(() => {
-    if (isEditMode && recurringId) {
-      loadRecurringExpense();
-    }
-  }, []);
-
-  const loadRecurringExpense = async () => {
+  const loadRecurringExpense = useCallback(async () => {
     if (!recurringId) return;
 
     try {
@@ -147,8 +140,8 @@ export default function AddRecurringExpenseScreen() {
         setSelectedVault(expense.vaultType);
         setIsActive(expense.isActive);
         setAutoDeduct(expense.autoDeduct);
-        if (expense.startDate) setStartDate(new Date(expense.startDate));
-        if (expense.endDate) setEndDate(new Date(expense.endDate));
+        setStartDate(expense.startDate != null ? new Date(expense.startDate) : null);
+        setEndDate(expense.endDate != null ? new Date(expense.endDate) : null);
 
         const category = await categoryRepo.findById(expense.categoryId);
         setSelectedCategory(category);
@@ -161,31 +154,13 @@ export default function AddRecurringExpenseScreen() {
       Alert.alert('Error', 'Failed to load recurring expense');
       navigation.goBack();
     }
-  };
+  }, [recurringId, navigation]);
 
-  const calculateNextOccurrence = (
-    freq: RecurringFrequency,
-    int: number
-  ): number => {
-    const nextDate = new Date();
-
-    switch (freq) {
-      case 'daily':
-        nextDate.setDate(nextDate.getDate() + int);
-        break;
-      case 'weekly':
-        nextDate.setDate(nextDate.getDate() + int * 7);
-        break;
-      case 'monthly':
-        nextDate.setMonth(nextDate.getMonth() + int);
-        break;
-      case 'yearly':
-        nextDate.setFullYear(nextDate.getFullYear() + int);
-        break;
+  useEffect(() => {
+    if (isEditMode && recurringId) {
+      loadRecurringExpense();
     }
-
-    return nextDate.getTime();
-  };
+  }, [isEditMode, recurringId, loadRecurringExpense]);
 
   const handleSave = async () => {
     if (!currentAccountId) {
@@ -216,7 +191,10 @@ export default function AddRecurringExpenseScreen() {
       return;
     }
 
-    if (startDate && endDate && endDate.getTime() < startDate.getTime()) {
+    const normalizedStart = startDate ? startOfDay(startDate).getTime() : null;
+    const normalizedEnd = endDate ? endOfDay(endDate).getTime() : null;
+
+    if (normalizedStart !== null && normalizedEnd !== null && normalizedEnd < normalizedStart) {
       Alert.alert('Error', 'End date cannot be earlier than start date');
       return;
     }
@@ -226,20 +204,18 @@ export default function AddRecurringExpenseScreen() {
 
     try {
       const recurringRepo = new RecurringExpenseRepository();
-      const nextOccurrence = calculateNextOccurrence(frequency, interval);
 
       if (isEditMode && recurringId) {
-        // Update existing
+        // Update existing — let repository recalculate nextOccurrence only if schedule fields changed
         await recurringRepo.update(recurringId, {
           name: name.trim(),
           amount: amountNum,
           categoryId: selectedCategory.id,
           frequency,
           interval,
-          nextOccurrence,
           vaultType: selectedVault,
-          startDate: startDate ? startDate.getTime() : null,
-          endDate: endDate ? endDate.getTime() : null,
+          startDate: normalizedStart,
+          endDate: normalizedEnd,
           isActive,
           autoDeduct,
         });
@@ -251,6 +227,12 @@ export default function AddRecurringExpenseScreen() {
           },
         ]);
       } else {
+        const nextOccurrence = recurringRepo.resolveNextOccurrence(
+          frequency,
+          interval,
+          normalizedStart
+        );
+
         // Create new
         await recurringRepo.create({
           accountId: currentAccountId,
@@ -261,8 +243,8 @@ export default function AddRecurringExpenseScreen() {
           interval,
           nextOccurrence,
           vaultType: selectedVault,
-          startDate: startDate ? startDate.getTime() : null,
-          endDate: endDate ? endDate.getTime() : null,
+          startDate: normalizedStart,
+          endDate: normalizedEnd,
           isActive,
           autoDeduct,
         });
@@ -322,32 +304,13 @@ export default function AddRecurringExpenseScreen() {
 
         {/* Category */}
         <View style={styles.section}>
-          <Text style={styles.label}>Category</Text>
-          <TouchableOpacity
-            style={styles.picker}
-            onPress={() => setShowCategoryPicker(true)}
-          >
-            {selectedCategory ? (
-              <View style={styles.pickerContent}>
-                <View
-                  style={[
-                    styles.categoryIcon,
-                    { backgroundColor: selectedCategory.color },
-                  ]}
-                >
-                  <Icon
-                    name={selectedCategory.icon}
-                    size={20}
-                    color={themeColors.surface}
-                  />
-                </View>
-                <Text style={styles.pickerText}>{selectedCategory.name}</Text>
-              </View>
-            ) : (
-              <Text style={styles.pickerPlaceholder}>Select category</Text>
-            )}
-            <Icon name="chevron-down" size={24} color={themeColors.textSecondary} />
-          </TouchableOpacity>
+          <CategoryPicker
+            categories={categories}
+            selectedCategory={selectedCategory ?? undefined}
+            onSelectCategory={(category: Category) => setSelectedCategory(category)}
+            type="expense"
+            label="Category"
+          />
         </View>
 
         {/* Frequency */}
@@ -534,27 +497,6 @@ export default function AddRecurringExpenseScreen() {
           />
         </TouchableOpacity>
 
-        {/* Category Picker Modal */}
-        {showCategoryPicker && (
-          <Modal visible={showCategoryPicker} animationType="slide">
-            <View style={{ flex: 1, backgroundColor: themeColors.background }}>
-              <View style={styles.modalHeader}>
-                <Text style={styles.modalTitle}>Select Category</Text>
-                <TouchableOpacity onPress={() => setShowCategoryPicker(false)}>
-                  <Icon name="close" size={24} color={themeColors.text} />
-                </TouchableOpacity>
-              </View>
-              <CategoryPicker
-                categories={categories}
-                onSelectCategory={(category: Category) => {
-                  setSelectedCategory(category);
-                  setShowCategoryPicker(false);
-                }}
-                type="expense"
-              />
-            </View>
-          </Modal>
-        )}
       </ScrollView>
 
       {/* Save Button — floating */}

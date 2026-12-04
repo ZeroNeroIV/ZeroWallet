@@ -1,9 +1,10 @@
 // Unified Recurring Repository — Subscriptions & Recurring Expenses
 import { executeSql } from '../index';
 import { BaseRepository } from '../BaseRepository';
-import type { RecurringTransaction, RecurringTransactionInput } from '../../types/models';
+import type { RecurringTransaction } from '../../types/models';
 import type { FieldMapping } from '../types';
-import { addDays, addWeeks, addMonths, addYears, setDate } from 'date-fns';
+import { addDays, addWeeks, addMonths, addYears, setDate, getDaysInMonth, startOfDay } from 'date-fns';
+import type { FrequencyUnit } from '../../types/models';
 
 const FIELD_MAPPINGS: FieldMapping[] = [
   { field: 'walletId', column: 'wallet_id' },
@@ -25,6 +26,23 @@ const FIELD_MAPPINGS: FieldMapping[] = [
   { field: 'isActive', column: 'is_active' },
 ];
 
+const toBool = (val: unknown): boolean =>
+  val === 1 || val === true || val === '1' || val === 'true';
+
+const mapUnitToLegacyFrequency = (unit: FrequencyUnit): 'daily' | 'weekly' | 'monthly' | 'yearly' => {
+  switch (unit) {
+    case 'day':
+      return 'daily';
+    case 'week':
+      return 'weekly';
+    case 'year':
+      return 'yearly';
+    case 'month':
+    default:
+      return 'monthly';
+  }
+};
+
 export class RecurringRepository extends BaseRepository<RecurringTransaction> {
   protected tableName = 'recurring_transactions';
   protected fieldMappings = FIELD_MAPPINGS;
@@ -45,13 +63,162 @@ export class RecurringRepository extends BaseRepository<RecurringTransaction> {
       endDate: row.end_date != null ? Number(row.end_date) : null,
       nextRunDate: Number(row.next_run_date) || Date.now(),
       lastRunDate: row.last_run_date != null ? Number(row.last_run_date) : null,
-      autoDeduct: (row.auto_deduct as number) === 1,
-      reminderDaysBefore: Number(row.reminder_days_before) ?? 1,
-      isSubscription: (row.is_subscription as number) === 1,
-      isActive: (row.is_active as number) === 1,
+      autoDeduct: toBool(row.auto_deduct),
+      reminderDaysBefore:
+        row.reminder_days_before != null && Number.isFinite(Number(row.reminder_days_before))
+          ? Number(row.reminder_days_before)
+          : 1,
+      isSubscription: toBool(row.is_subscription),
+      isActive: toBool(row.is_active),
       createdAt: Number(row.created_at) || Date.now(),
       updatedAt: Number(row.updated_at) || Date.now(),
     };
+  }
+
+  override async update(id: string, updates: Partial<RecurringTransaction>): Promise<void> {
+    await super.update(id, updates);
+
+    const now = Date.now();
+
+    // Best-effort sync to legacy subscriptions table if a matching row exists
+    try {
+      const subClauses: string[] = [];
+      const subParams: unknown[] = [];
+
+      if (updates.name !== undefined) {
+        subClauses.push('name = ?');
+        subParams.push(updates.name);
+      }
+      if (updates.amount !== undefined) {
+        subClauses.push('amount = ?');
+        subParams.push(updates.amount);
+      }
+      if (updates.walletId !== undefined) {
+        subClauses.push('vault_type = ?');
+        subParams.push(updates.walletId);
+      }
+      if (updates.billingDay != null && updates.billingDay >= 1 && updates.billingDay <= 31) {
+        subClauses.push('billing_day = ?');
+        subParams.push(updates.billingDay);
+      }
+      if (updates.startDate !== undefined) {
+        subClauses.push('start_date = ?');
+        subParams.push(updates.startDate);
+      }
+      if (updates.endDate !== undefined) {
+        subClauses.push('end_date = ?');
+        subParams.push(updates.endDate);
+      }
+      if (updates.nextRunDate !== undefined) {
+        subClauses.push('next_processing = ?');
+        subParams.push(updates.nextRunDate);
+      }
+      if (updates.lastRunDate !== undefined) {
+        subClauses.push('last_processed = ?');
+        subParams.push(updates.lastRunDate);
+      }
+      if (updates.isActive !== undefined) {
+        subClauses.push('is_active = ?');
+        subParams.push(updates.isActive ? 1 : 0);
+      }
+      if (typeof updates.categoryId === 'string' && updates.categoryId.trim().length > 0) {
+        subClauses.push('category_id = ?');
+        subParams.push(updates.categoryId);
+      }
+
+      if (subClauses.length > 0) {
+        subClauses.push('updated_at = ?');
+        subParams.push(now, id);
+        await executeSql(
+          `UPDATE subscriptions SET ${subClauses.join(', ')} WHERE id = ?`,
+          subParams
+        );
+      }
+    } catch {
+      // Legacy row may not exist or schema may differ; non-fatal
+    }
+
+    // Best-effort sync to legacy recurring_expenses table if a matching row exists
+    try {
+      const recClauses: string[] = [];
+      const recParams: unknown[] = [];
+
+      if (updates.name !== undefined) {
+        recClauses.push('name = ?');
+        recParams.push(updates.name);
+      }
+      if (updates.amount !== undefined) {
+        recClauses.push('amount = ?');
+        recParams.push(updates.amount);
+      }
+      if (updates.walletId !== undefined) {
+        recClauses.push('vault_type = ?');
+        recParams.push(updates.walletId);
+      }
+      if (updates.frequencyUnit !== undefined) {
+        recClauses.push('frequency = ?');
+        recParams.push(mapUnitToLegacyFrequency(updates.frequencyUnit));
+      }
+      if (updates.frequencyInterval !== undefined) {
+        recClauses.push('interval = ?');
+        recParams.push(updates.frequencyInterval);
+      }
+      if (updates.startDate !== undefined) {
+        recClauses.push('start_date = ?');
+        recParams.push(updates.startDate);
+      }
+      if (updates.endDate !== undefined) {
+        recClauses.push('end_date = ?');
+        recParams.push(updates.endDate);
+      }
+      if (updates.nextRunDate !== undefined) {
+        recClauses.push('next_occurrence = ?');
+        recParams.push(updates.nextRunDate);
+      }
+      if (updates.lastRunDate !== undefined) {
+        recClauses.push('last_processed = ?');
+        recParams.push(updates.lastRunDate);
+      }
+      if (updates.isActive !== undefined) {
+        recClauses.push('is_active = ?');
+        recParams.push(updates.isActive ? 1 : 0);
+      }
+      if (updates.autoDeduct !== undefined) {
+        recClauses.push('auto_deduct = ?');
+        recParams.push(updates.autoDeduct ? 1 : 0);
+      }
+      if (typeof updates.categoryId === 'string' && updates.categoryId.trim().length > 0) {
+        recClauses.push('category_id = ?');
+        recParams.push(updates.categoryId);
+      }
+
+      if (recClauses.length > 0) {
+        recClauses.push('updated_at = ?');
+        recParams.push(now, id);
+        await executeSql(
+          `UPDATE recurring_expenses SET ${recClauses.join(', ')} WHERE id = ?`,
+          recParams
+        );
+      }
+    } catch {
+      // Legacy row may not exist; non-fatal
+    }
+  }
+
+  override async delete(id: string): Promise<void> {
+    await super.delete(id);
+
+    try {
+      await executeSql('DELETE FROM subscriptions WHERE id = ?', [id]);
+    } catch {
+      // Non-fatal if legacy table missing or row absent
+    }
+
+    try {
+      await executeSql('DELETE FROM recurring_expenses WHERE id = ?', [id]);
+    } catch {
+      // Non-fatal if legacy table missing or row absent
+    }
   }
 
   async findAllActive(): Promise<RecurringTransaction[]> {
@@ -116,29 +283,94 @@ export class RecurringRepository extends BaseRepository<RecurringTransaction> {
     interval: number = 1,
     billingDay?: number | null
   ): number {
+    const safeInterval = Math.max(1, interval || 1);
     const fromDate = new Date(currentRunDate);
     let nextDate: Date;
 
     switch (unit) {
       case 'day':
-        nextDate = addDays(fromDate, interval);
+        nextDate = addDays(fromDate, safeInterval);
         break;
       case 'week':
-        nextDate = addWeeks(fromDate, interval);
+        nextDate = addWeeks(fromDate, safeInterval);
         break;
       case 'month':
-        nextDate = addMonths(fromDate, interval);
+        nextDate = addMonths(fromDate, safeInterval);
         if (billingDay && billingDay >= 1 && billingDay <= 31) {
-          nextDate = setDate(nextDate, billingDay);
+          const clampedDay = Math.min(billingDay, getDaysInMonth(nextDate));
+          nextDate = setDate(nextDate, clampedDay);
         }
         break;
       case 'year':
-        nextDate = addYears(fromDate, interval);
+        nextDate = addYears(fromDate, safeInterval);
         break;
       default:
         nextDate = addMonths(fromDate, 1);
     }
 
     return nextDate.getTime();
+  }
+
+  /**
+   * Resolves the first/next run date from an optional startDate without skipping future start dates,
+   * and fast-forwards past start dates up to today.
+   */
+  resolveNextRunDate(params: {
+    startDate?: number | null;
+    frequencyUnit: FrequencyUnit;
+    frequencyInterval: number;
+    billingDay?: number | null;
+    now?: number;
+  }): number {
+    const interval = Math.max(1, params.frequencyInterval || 1);
+    const todayStart = startOfDay(new Date(params.now ?? Date.now())).getTime();
+
+    if (params.startDate == null) {
+      return startOfDay(
+        new Date(
+          this.calculateNextRunDate(
+            todayStart,
+            params.frequencyUnit,
+            interval,
+            params.billingDay
+          )
+        )
+      ).getTime();
+    }
+
+    const anchorDate = startOfDay(new Date(params.startDate));
+    const anchor = anchorDate.getTime();
+    if (anchor >= todayStart) {
+      return anchor;
+    }
+
+    let step = 0;
+    let candidate = anchor;
+    while (candidate < todayStart && step < 50000) {
+      step += 1;
+      let nextDate: Date;
+      switch (params.frequencyUnit) {
+        case 'day':
+          nextDate = addDays(anchorDate, step * interval);
+          break;
+        case 'week':
+          nextDate = addWeeks(anchorDate, step * interval);
+          break;
+        case 'month':
+          nextDate = addMonths(anchorDate, step * interval);
+          if (params.billingDay && params.billingDay >= 1 && params.billingDay <= 31) {
+            nextDate = setDate(nextDate, Math.min(params.billingDay, getDaysInMonth(nextDate)));
+          }
+          break;
+        case 'year':
+          nextDate = addYears(anchorDate, step * interval);
+          break;
+        default:
+          nextDate = addMonths(anchorDate, step);
+      }
+      candidate = startOfDay(nextDate).getTime();
+    }
+
+    return candidate;
   }
 }

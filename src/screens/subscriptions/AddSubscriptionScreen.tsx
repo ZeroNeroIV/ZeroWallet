@@ -14,7 +14,7 @@
  *   - Navigates back on success
  */
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
@@ -29,6 +29,7 @@ import type { StackNavigationProp } from '@react-navigation/stack';
 import type { RouteProp } from '@react-navigation/native';
 import type { MainStackParamList } from '../../types/navigation';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
+import { startOfDay, endOfDay } from 'date-fns';
 import { Input } from '../../components/forms/Input';
 import { Button } from '../../components/forms/Button';
 import { AmountInput } from '../../components/forms/AmountInput';
@@ -90,7 +91,7 @@ export default function AddSubscriptionScreen() {
     if (wallets.length > 0 && !wallets.some((w) => w.id === selectedVault)) {
       setSelectedVault(wallets[0].id);
     }
-  }, [wallets]);
+  }, [wallets, selectedVault]);
 
   const styles = useMemo(() => createStyles(themeColors), [themeColors]);
 
@@ -111,14 +112,7 @@ export default function AddSubscriptionScreen() {
     loadCategories();
   }, [currentUser]);
 
-  // Load subscription data if editing
-  useEffect(() => {
-    if (isEditMode && subscriptionId) {
-      loadSubscription();
-    }
-  }, []);
-
-  const loadSubscription = async () => {
+  const loadSubscription = useCallback(async () => {
     if (!subscriptionId) return;
 
     try {
@@ -134,8 +128,8 @@ export default function AddSubscriptionScreen() {
         setSelectedVault(subscription.vaultType);
         setIsActive(subscription.isActive);
 
-        if (subscription.startDate) setStartDate(new Date(subscription.startDate));
-        if (subscription.endDate) setEndDate(new Date(subscription.endDate));
+        setStartDate(subscription.startDate != null ? new Date(subscription.startDate) : null);
+        setEndDate(subscription.endDate != null ? new Date(subscription.endDate) : null);
 
         const category = await categoryRepo.findById(subscription.categoryId);
         setSelectedCategory(category);
@@ -148,7 +142,14 @@ export default function AddSubscriptionScreen() {
       Alert.alert('Error', 'Failed to load subscription');
       navigation.goBack();
     }
-  };
+  }, [subscriptionId, navigation]);
+
+  // Load subscription data if editing
+  useEffect(() => {
+    if (isEditMode && subscriptionId) {
+      loadSubscription();
+    }
+  }, [isEditMode, subscriptionId, loadSubscription]);
 
   const handleSave = async () => {
     if (!currentAccountId) {
@@ -179,7 +180,10 @@ export default function AddSubscriptionScreen() {
       return;
     }
 
-    if (startDate && endDate && endDate.getTime() < startDate.getTime()) {
+    const normalizedStart = startDate ? startOfDay(startDate).getTime() : null;
+    const normalizedEnd = endDate ? endOfDay(endDate).getTime() : null;
+
+    if (normalizedStart !== null && normalizedEnd !== null && normalizedEnd < normalizedStart) {
       Alert.alert('Error', 'End date cannot be earlier than start date');
       return;
     }
@@ -198,8 +202,8 @@ export default function AddSubscriptionScreen() {
           categoryId: selectedCategory.id,
           billingDay,
           vaultType: selectedVault,
-          startDate: startDate ? startDate.getTime() : null,
-          endDate: endDate ? endDate.getTime() : null,
+          startDate: normalizedStart,
+          endDate: normalizedEnd,
           isActive,
         });
 
@@ -218,8 +222,8 @@ export default function AddSubscriptionScreen() {
           categoryId: selectedCategory.id,
           billingDay,
           vaultType: selectedVault,
-          startDate: startDate ? startDate.getTime() : null,
-          endDate: endDate ? endDate.getTime() : null,
+          startDate: normalizedStart,
+          endDate: normalizedEnd,
           isActive,
         });
 

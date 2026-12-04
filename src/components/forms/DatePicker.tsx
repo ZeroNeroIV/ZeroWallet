@@ -69,8 +69,7 @@ export const DatePicker: React.FC<DatePickerProps> = ({
     setShowPicker(false);
   };
 
-  const handleClear = (e: any) => {
-    e.stopPropagation();
+  const handleClear = () => {
     onChange(null);
   };
 
@@ -78,14 +77,15 @@ export const DatePicker: React.FC<DatePickerProps> = ({
     <View style={styles.container}>
       {label && <Text style={styles.label}>{label}</Text>}
 
-      <TouchableOpacity
-        style={[styles.picker, error && styles.pickerError]}
-        onPress={() => {
-          setTempDate(value || new Date());
-          setShowPicker(true);
-        }}
-      >
-        <View style={styles.dateContainer}>
+      <View style={[styles.picker, error && styles.pickerError]}>
+        <TouchableOpacity
+          style={styles.dateContainer}
+          activeOpacity={0.7}
+          onPress={() => {
+            setTempDate(value || new Date());
+            setShowPicker(true);
+          }}
+        >
           <MaterialCommunityIcons
             name="calendar"
             size={20}
@@ -94,26 +94,39 @@ export const DatePicker: React.FC<DatePickerProps> = ({
           <Text style={[styles.dateText, !value && styles.placeholderText]}>
             {value ? formatDate(value) : placeholder}
           </Text>
-        </View>
+        </TouchableOpacity>
 
         <View style={styles.trailingIcons}>
           {clearable && value && (
-            <TouchableOpacity onPress={handleClear} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+            <TouchableOpacity
+              onPress={handleClear}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityLabel="Clear date"
+              accessibilityRole="button"
+            >
               <MaterialCommunityIcons
                 name="close-circle"
                 size={18}
                 color={colors.neutral.gray500}
-                style={{ marginRight: 6 }}
+                style={styles.clearIcon}
               />
             </TouchableOpacity>
           )}
-          <MaterialCommunityIcons
-            name="chevron-down"
-            size={24}
-            color={colors.neutral.gray500}
-          />
+          <TouchableOpacity
+            onPress={() => {
+              setTempDate(value || new Date());
+              setShowPicker(true);
+            }}
+            hitSlop={{ top: 8, bottom: 8, left: 4, right: 8 }}
+          >
+            <MaterialCommunityIcons
+              name="chevron-down"
+              size={24}
+              color={colors.neutral.gray500}
+            />
+          </TouchableOpacity>
         </View>
-      </TouchableOpacity>
+      </View>
 
       {error && <Text style={styles.error}>{error}</Text>}
 
@@ -188,6 +201,7 @@ const styles = StyleSheet.create({
     borderColor: colors.semantic.error,
   },
   dateContainer: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
@@ -195,6 +209,9 @@ const styles = StyleSheet.create({
   trailingIcons: {
     flexDirection: 'row',
     alignItems: 'center',
+  },
+  clearIcon: {
+    marginRight: 6,
   },
   dateText: {
     ...typography.body,
