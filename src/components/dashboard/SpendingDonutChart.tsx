@@ -52,6 +52,7 @@ export const SpendingDonutChart: React.FC<SpendingDonutChartProps> = ({ data, to
           donut
           radius={48}
           innerRadius={30}
+          innerCircleColor={themeColors.card || themeColors.surface}
           centerLabelComponent={() => (
             <Text style={[
               styles.centerLabel,

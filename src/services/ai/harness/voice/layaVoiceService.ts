@@ -19,6 +19,7 @@ const voiceEventEmitter = VoiceModule ? new NativeEventEmitter(VoiceModule) : nu
 export type AudioLevelListener = (level: number, frequencyBands: number[]) => void;
 export type StatusListener = (status: VoiceCallStatus) => void;
 export type TranscriptListener = (transcript: LiveTranscriptLine[]) => void;
+export type WidgetListener = (widgets: any[]) => void;
 
 export class LayaVoiceService {
   private status: VoiceCallStatus = 'disconnected';
@@ -37,6 +38,7 @@ export class LayaVoiceService {
   private statusListeners: Set<StatusListener> = new Set();
   private audioLevelListeners: Set<AudioLevelListener> = new Set();
   private transcriptListeners: Set<TranscriptListener> = new Set();
+  private widgetListeners: Set<WidgetListener> = new Set();
 
   constructor(harness: LayaHarness, apiKey: string, modelName: string = 'Gemini 3.8 Flash') {
     this.harness = harness;
@@ -79,6 +81,11 @@ export class LayaVoiceService {
     this.transcriptListeners.add(fn);
     fn(this.transcript);
     return () => this.transcriptListeners.delete(fn);
+  }
+
+  addWidgetListener(fn: WidgetListener): () => void {
+    this.widgetListeners.add(fn);
+    return () => this.widgetListeners.delete(fn);
   }
 
   private setStatus(newStatus: VoiceCallStatus) {
@@ -339,6 +346,10 @@ export class LayaVoiceService {
       const response = await this.harness.processMessage(clean, undefined, { forceSystem2: true });
 
       this.addTranscriptLine('assistant', response.text, true);
+
+      if (response.widgets && response.widgets.length > 0) {
+        this.widgetListeners.forEach((fn) => fn(response.widgets!));
+      }
 
       // Speak AI response aloud
       await this.speakText(response.text);

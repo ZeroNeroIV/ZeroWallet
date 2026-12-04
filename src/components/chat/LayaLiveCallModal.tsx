@@ -36,6 +36,10 @@ import { useThemeColors } from '../../hooks/useThemeColors';
 import { lightHaptic, mediumHaptic, heavyHaptic } from '../../services/haptics/hapticFeedback';
 import type { LayaVoiceService } from '../../services/ai/harness/voice/layaVoiceService';
 import type { VoiceCallStatus, LiveTranscriptLine } from '../../services/ai/harness/types';
+import { InteractiveChartWidget } from './widgets/InteractiveChartWidget';
+import { FinancialInsightWidget } from './widgets/FinancialInsightWidget';
+import { InteractiveTransactionWidget } from './widgets/InteractiveTransactionWidget';
+import { MarkdownText } from './MarkdownText';
 
 const AnimatedView = Animated.View as React.ComponentType<any>;
 
@@ -69,6 +73,7 @@ export const LayaLiveCallModal: React.FC<LayaLiveCallModalProps> = ({
   const [isMuted, setIsMuted] = useState(false);
   const [isSpeakerOn, setIsSpeakerOn] = useState(true);
   const [frequencyBands, setFrequencyBands] = useState<number[]>([0.15, 0.35, 0.5, 0.35, 0.15]);
+  const [liveWidgets, setLiveWidgets] = useState<any[]>([]);
 
   // Animated values for central sound orb
   const pulseScale = useSharedValue(1);
@@ -83,7 +88,10 @@ export const LayaLiveCallModal: React.FC<LayaLiveCallModalProps> = ({
 
   // Subscribe to voice service events
   useEffect(() => {
-    if (!voiceService || !visible) return;
+    if (!voiceService || !visible) {
+      if (!visible) setLiveWidgets([]);
+      return;
+    }
 
     const unsubStatus = voiceService.addStatusListener((status) => {
       setCallStatus(status);
@@ -92,6 +100,10 @@ export const LayaLiveCallModal: React.FC<LayaLiveCallModalProps> = ({
 
     const unsubTranscript = voiceService.addTranscriptListener((lines) => {
       setTranscript(lines);
+    });
+
+    const unsubWidgets = voiceService.addWidgetListener((widgets) => {
+      setLiveWidgets((prev) => [...prev, ...widgets]);
     });
 
     const unsubAudio = voiceService.addAudioLevelListener((level, bands) => {
@@ -103,6 +115,7 @@ export const LayaLiveCallModal: React.FC<LayaLiveCallModalProps> = ({
     return () => {
       unsubStatus();
       unsubTranscript();
+      unsubWidgets();
       unsubAudio();
     };
   }, [voiceService, visible, pulseScale]);
@@ -293,10 +306,52 @@ export const LayaLiveCallModal: React.FC<LayaLiveCallModalProps> = ({
                   <Text style={styles.transcriptSender}>
                     {line.sender === 'user' ? 'YOU' : 'AI'}
                   </Text>
-                  <Text style={styles.transcriptBody}>{line.text}</Text>
+                  {line.sender === 'user' ? (
+                    <Text style={styles.transcriptBody}>{line.text}</Text>
+                  ) : (
+                    <MarkdownText content={line.text} />
+                  )}
                 </View>
               ))
             )}
+            {liveWidgets.map((widget, idx) => {
+              if (widget.type === 'chart') {
+                return (
+                  <InteractiveChartWidget
+                    key={`live-chart-${idx}`}
+                    chartType={widget.chartType}
+                    title={widget.title}
+                    data={widget.data}
+                    summary={widget.summary}
+                    total={widget.total}
+                    currency={widget.currency}
+                  />
+                );
+              }
+              if (widget.type === 'health_score') {
+                return (
+                  <FinancialInsightWidget
+                    key={`live-health-${idx}`}
+                    score={widget.score}
+                    grade={widget.grade}
+                    runwayMonths={widget.runwayMonths}
+                    savingsRate={widget.savingsRate}
+                    burnRate={widget.burnRate}
+                    recommendations={widget.recommendations}
+                  />
+                );
+              }
+              if (widget.type === 'transaction_proposal') {
+                return (
+                  <InteractiveTransactionWidget
+                    key={`live-tx-${idx}`}
+                    transaction={widget.transaction}
+                    pendingActionId={widget.pendingActionId}
+                  />
+                );
+              }
+              return null;
+            })}
           </ScrollView>
         </View>
 

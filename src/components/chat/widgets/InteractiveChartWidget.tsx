@@ -33,7 +33,31 @@ interface InteractiveChartWidgetProps {
   currency?: string;
 }
 
-const FALLBACK_PALETTE = ['#00E5FF', '#7C4DFF', '#00E676', '#FFB300', '#FF5252', '#E040FB', '#40C4FF', '#69F0AE'];
+const FALLBACK_PALETTE = [
+  '#2563EB',
+  '#7C3AED',
+  '#059669',
+  '#D97706',
+  '#DC2626',
+  '#0891B2',
+  '#DB2777',
+  '#4F46E5',
+];
+
+export function sanitizeChartColor(rawColor: string | undefined, fallback: string): string {
+  if (!rawColor || typeof rawColor !== 'string') return fallback;
+  const hex = rawColor.trim();
+  const match = hex.match(/^#([0-9a-fA-F]{6})$/);
+  if (!match) return fallback;
+  const r = parseInt(match[1].slice(0, 2), 16);
+  const g = parseInt(match[1].slice(2, 4), 16);
+  const b = parseInt(match[1].slice(4, 6), 16);
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  if (luminance > 0.85 || luminance < 0.12) {
+    return fallback;
+  }
+  return hex;
+}
 
 export const InteractiveChartWidget: React.FC<InteractiveChartWidgetProps> = ({
   chartType,
@@ -73,7 +97,7 @@ export const InteractiveChartWidget: React.FC<InteractiveChartWidgetProps> = ({
     }
     return data.map((item, idx) => ({
       value: Math.max(0.01, item.value),
-      color: item.color || FALLBACK_PALETTE[idx % FALLBACK_PALETTE.length],
+      color: sanitizeChartColor(item.color, FALLBACK_PALETTE[idx % FALLBACK_PALETTE.length]),
       text: '',
       focused: selectedIndex === idx,
     }));
@@ -174,6 +198,7 @@ export const InteractiveChartWidget: React.FC<InteractiveChartWidgetProps> = ({
                 donut={chartType === 'donut'}
                 radius={44}
                 innerRadius={28}
+                innerCircleColor={themeColors.card || themeColors.surface}
                 isAnimated
                 animationDuration={450}
                 centerLabelComponent={() => (
@@ -198,7 +223,10 @@ export const InteractiveChartWidget: React.FC<InteractiveChartWidgetProps> = ({
                   calculatedTotal > 0
                     ? ((item.value / calculatedTotal) * 100).toFixed(0)
                     : '0';
-                const color = item.color || FALLBACK_PALETTE[idx % FALLBACK_PALETTE.length];
+                const color = sanitizeChartColor(
+                  item.color,
+                  FALLBACK_PALETTE[idx % FALLBACK_PALETTE.length]
+                );
                 const isSelected = selectedIndex === idx;
 
                 return (
@@ -231,6 +259,7 @@ export const InteractiveChartWidget: React.FC<InteractiveChartWidgetProps> = ({
               yAxisThickness={0}
               xAxisThickness={1}
               xAxisColor={themeColors.hairline || themeColors.border}
+              rulesColor={themeColors.border}
               yAxisTextStyle={{ color: themeColors.textSecondary, fontSize: 8 }}
               onPress={(_item: any, index: number) => {
                 const mappedIdx = Math.floor(index / (data.some((d) => d.secondaryValue) ? 2 : 1));
@@ -251,9 +280,13 @@ export const InteractiveChartWidget: React.FC<InteractiveChartWidgetProps> = ({
               animationDuration={450}
               dataPointsColor={themeColors.primary}
               dataPointsRadius={3}
+              textColor={themeColors.text}
+              textFontSize={9}
               yAxisThickness={0}
               xAxisThickness={1}
               xAxisColor={themeColors.hairline || themeColors.border}
+              rulesColor={themeColors.border}
+              xAxisLabelTextStyle={{ color: themeColors.textSecondary, fontSize: 8 }}
               yAxisTextStyle={{ color: themeColors.textSecondary, fontSize: 8 }}
             />
           </View>
