@@ -15,6 +15,7 @@
  */
 
 import { CategoryRepository } from '../../database/repositories/CategoryRepository';
+import { MerchantRuleRepository } from '../../database/repositories/MerchantRuleRepository';
 import { config } from '../../config';
 import type { Category, CategoryType } from '../../types/models';
 import type {
@@ -115,6 +116,27 @@ export async function categorizeTransaction(
   const categories = await resolveCategories(request.type, options);
   if (categories.length === 0) {
     throw new Error(`No ${request.type} categories found`);
+  }
+
+  if (options.userId) {
+    const ruleMatch = await new MerchantRuleRepository().matchDescription(options.userId, description);
+    if (ruleMatch) {
+      const matchedCat = categories.find((c) => c.id === ruleMatch.rule.categoryId);
+      if (matchedCat) {
+        return {
+          kind: 'match',
+          choice: {
+            categoryName: matchedCat.name,
+            categoryId: matchedCat.id,
+            confidence: 0.99,
+            reasoning: `Matched merchant rule "${ruleMatch.rule.pattern}" -> ${matchedCat.name} (${ruleMatch.normalizedDescription}).`,
+          },
+          shouldCreateNew: false,
+          newCategory: null,
+          source: 'laya',
+        };
+      }
+    }
   }
 
   return layaMatch(request, categories, allowCreateNew);

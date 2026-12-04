@@ -79,6 +79,8 @@ export interface Transaction {
   originalAmount?: number; // Amount in original currency (if different)
   exchangeRate?: number; // Exchange rate used for conversion
   convertedAmount?: number; // Amount in account's base currency
+  isReimbursable?: boolean; // Whether expense is shared/reimbursable
+  reimbursementDebtId?: string | null; // Linked lent debt ID if applicable
   createdAt: number;
   updatedAt: number;
 }
@@ -452,4 +454,70 @@ export interface BudgetStatus {
   isWarning: boolean; // >= 80%
   isExceeded: boolean; // >= 100%
 }
+
+// ============================================
+// Splits, Tags, Merchant Rules, Templates & Saved Filters
+// ============================================
+
+export interface TransactionSplit {
+  id: string;
+  transactionId: string;
+  categoryId: string;
+  amount: number;
+  note?: string;
+  createdAt: number;
+}
+
+export type TransactionSplitInput = Omit<TransactionSplit, 'id' | 'createdAt'>;
+
+export interface Tag {
+  id: string;
+  userId: string;
+  name: string;
+  color: string;
+  createdAt: number;
+}
+
+export type TagInput = Omit<Tag, 'id' | 'createdAt'>;
+
+export type MerchantMatchType = 'exact' | 'starts_with' | 'contains';
+
+export interface MerchantRule {
+  id: string;
+  userId: string;
+  pattern: string;
+  matchType: MerchantMatchType;
+  aliasName?: string | null;
+  categoryId: string;
+  priority: number;
+  isActive: boolean;
+  createdAt: number;
+}
+
+export type MerchantRuleInput = Omit<MerchantRule, 'id' | 'createdAt'>;
+
+export interface QuickTemplate {
+  id: string;
+  accountId: string;
+  name: string;
+  type: 'income' | 'expense';
+  amount: number;
+  categoryId: string;
+  walletId: string;
+  icon: string;
+  sortOrder: number;
+  createdAt: number;
+}
+
+export type QuickTemplateInput = Omit<QuickTemplate, 'id' | 'createdAt'>;
+
+export interface SavedFilter {
+  id: string;
+  accountId: string;
+  name: string;
+  filterJson: string;
+  createdAt: number;
+}
+
+export type SavedFilterInput = Omit<SavedFilter, 'id' | 'createdAt'>;
 

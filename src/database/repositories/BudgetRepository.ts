@@ -103,15 +103,31 @@ export class BudgetRepository extends BaseRepository<Budget, BudgetInput> {
     endDate: number
   ): Promise<number> {
     const rows = await executeSql<{ total: number }>(
-      `SELECT COALESCE(SUM(COALESCE(converted_amount, amount)), 0) as total
-       FROM transactions
-       WHERE account_id = ?
-         AND category_id = ?
-         AND type = 'expense'
-         AND (destination_wallet_id IS NULL OR destination_wallet_id = '')
-         AND date >= ?
-         AND date <= ?`,
-      [accountId, categoryId, startDate, endDate]
+      `SELECT
+        (
+          SELECT COALESCE(SUM(COALESCE(t.converted_amount, t.amount)), 0)
+          FROM transactions t
+          WHERE t.account_id = ?
+            AND t.category_id = ?
+            AND t.type = 'expense'
+            AND (t.destination_wallet_id IS NULL OR t.destination_wallet_id = '')
+            AND t.date >= ?
+            AND t.date <= ?
+            AND NOT EXISTS (
+              SELECT 1 FROM transaction_splits ts WHERE ts.transaction_id = t.id
+            )
+        ) + (
+          SELECT COALESCE(SUM(ts.amount), 0)
+          FROM transaction_splits ts
+          INNER JOIN transactions t ON t.id = ts.transaction_id
+          WHERE t.account_id = ?
+            AND ts.category_id = ?
+            AND t.type = 'expense'
+            AND (t.destination_wallet_id IS NULL OR t.destination_wallet_id = '')
+            AND t.date >= ?
+            AND t.date <= ?
+        ) as total`,
+      [accountId, categoryId, startDate, endDate, accountId, categoryId, startDate, endDate]
     );
     return rows[0]?.total ?? 0;
   }

@@ -109,4 +109,6 @@ export type MainStackParamList = {
         initialDate?: number;
       }
     | undefined;
+  MerchantRules: undefined;
+  QuickTemplates: undefined;
 };

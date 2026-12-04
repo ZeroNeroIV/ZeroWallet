@@ -348,10 +348,12 @@ export async function deleteAllUserData(): Promise<void> {
       throw new Error('Database not initialized');
     }
 
-    console.log('[DB] Deleting all user data across all 12 tables...');
+    console.log('[DB] Deleting all user data across all tables...');
 
     // Delete data in strict reverse dependency order inside an atomic transaction
     await withTransaction(async (tx) => {
+      await tx.executeSql('DELETE FROM transaction_splits;');
+      await tx.executeSql('DELETE FROM transaction_tags;');
       await tx.executeSql('DELETE FROM transaction_images;');
       await tx.executeSql('DELETE FROM transactions;');
       await tx.executeSql('DELETE FROM recurring_transactions;');
@@ -360,6 +362,10 @@ export async function deleteAllUserData(): Promise<void> {
       await tx.executeSql('DELETE FROM budgets;');
       await tx.executeSql('DELETE FROM debts;');
       await tx.executeSql('DELETE FROM goals;');
+      await tx.executeSql('DELETE FROM quick_templates;');
+      await tx.executeSql('DELETE FROM saved_filters;');
+      await tx.executeSql('DELETE FROM merchant_rules;');
+      await tx.executeSql('DELETE FROM tags;');
       await tx.executeSql('DELETE FROM wallets;');
       await tx.executeSql('DELETE FROM categories;');
       await tx.executeSql('DELETE FROM accounts;');

@@ -1,6 +1,6 @@
 // SQLite Database Schema Definitions
 
-export const SCHEMA_VERSION = 15;
+export const SCHEMA_VERSION = 16;
 
 // All wallet keys allowed in vault_type columns (v6+)
 export const VAULT_TYPE_CHECK = `('main', 'savings', 'held', 'salary', 'emergency', 'card', 'physical')`;
@@ -70,6 +70,8 @@ export const CREATE_TRANSACTIONS_TABLE = `
     original_amount REAL,
     exchange_rate REAL,
     converted_amount REAL,
+    is_reimbursable INTEGER NOT NULL DEFAULT 0,
+    reimbursement_debt_id TEXT,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE,
@@ -280,7 +282,94 @@ export const CREATE_INDEXES = [
   'CREATE INDEX IF NOT EXISTS idx_recurring_tx_wallet ON recurring_transactions(wallet_id);',
   'CREATE INDEX IF NOT EXISTS idx_recurring_tx_next ON recurring_transactions(next_run_date);',
   'CREATE INDEX IF NOT EXISTS idx_recurring_tx_active ON recurring_transactions(is_active);',
+
+  // Phase 1 indexes
+  'CREATE INDEX IF NOT EXISTS idx_tx_splits_tx ON transaction_splits(transaction_id);',
+  'CREATE INDEX IF NOT EXISTS idx_tx_splits_cat ON transaction_splits(category_id);',
+  'CREATE INDEX IF NOT EXISTS idx_tags_user ON tags(user_id);',
+  'CREATE INDEX IF NOT EXISTS idx_tx_tags_tag ON transaction_tags(tag_id);',
+  'CREATE INDEX IF NOT EXISTS idx_merchant_rules_user ON merchant_rules(user_id);',
+  'CREATE INDEX IF NOT EXISTS idx_quick_templates_account ON quick_templates(account_id);',
+  'CREATE INDEX IF NOT EXISTS idx_saved_filters_account ON saved_filters(account_id);',
 ];
+
+export const CREATE_TRANSACTION_SPLITS_TABLE = `
+  CREATE TABLE IF NOT EXISTS transaction_splits (
+    id TEXT PRIMARY KEY,
+    transaction_id TEXT NOT NULL,
+    category_id TEXT NOT NULL,
+    amount REAL NOT NULL,
+    note TEXT,
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY (transaction_id) REFERENCES transactions(id) ON DELETE CASCADE,
+    FOREIGN KEY (category_id) REFERENCES categories(id)
+  );
+`;
+
+export const CREATE_TAGS_TABLE = `
+  CREATE TABLE IF NOT EXISTS tags (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    color TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  );
+`;
+
+export const CREATE_TRANSACTION_TAGS_TABLE = `
+  CREATE TABLE IF NOT EXISTS transaction_tags (
+    transaction_id TEXT NOT NULL,
+    tag_id TEXT NOT NULL,
+    PRIMARY KEY (transaction_id, tag_id),
+    FOREIGN KEY (transaction_id) REFERENCES transactions(id) ON DELETE CASCADE,
+    FOREIGN KEY (tag_id) REFERENCES tags(id) ON DELETE CASCADE
+  );
+`;
+
+export const CREATE_MERCHANT_RULES_TABLE = `
+  CREATE TABLE IF NOT EXISTS merchant_rules (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    pattern TEXT NOT NULL,
+    match_type TEXT NOT NULL DEFAULT 'contains',
+    alias_name TEXT,
+    category_id TEXT NOT NULL,
+    priority INTEGER NOT NULL DEFAULT 0,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE CASCADE
+  );
+`;
+
+export const CREATE_QUICK_TEMPLATES_TABLE = `
+  CREATE TABLE IF NOT EXISTS quick_templates (
+    id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    type TEXT NOT NULL CHECK(type IN ('income', 'expense')),
+    amount REAL NOT NULL,
+    category_id TEXT NOT NULL,
+    wallet_id TEXT NOT NULL DEFAULT 'main',
+    icon TEXT NOT NULL DEFAULT 'flash',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE,
+    FOREIGN KEY (category_id) REFERENCES categories(id)
+  );
+`;
+
+export const CREATE_SAVED_FILTERS_TABLE = `
+  CREATE TABLE IF NOT EXISTS saved_filters (
+    id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    filter_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
+  );
+`;
 
 // ============================================
 // All Table Creation Statements
@@ -299,4 +388,10 @@ export const ALL_TABLES = [
   CREATE_DEBTS_TABLE,
   CREATE_WALLETS_TABLE,
   CREATE_BUDGETS_TABLE,
+  CREATE_TRANSACTION_SPLITS_TABLE,
+  CREATE_TAGS_TABLE,
+  CREATE_TRANSACTION_TAGS_TABLE,
+  CREATE_MERCHANT_RULES_TABLE,
+  CREATE_QUICK_TEMPLATES_TABLE,
+  CREATE_SAVED_FILTERS_TABLE,
 ];

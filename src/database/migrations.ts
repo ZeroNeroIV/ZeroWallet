@@ -93,6 +93,9 @@ async function applyMigration(
     case 15:
       await migration_v15(database);
       break;
+    case 16:
+      await migration_v16(database);
+      break;
 
     default:
       console.warn(`[Migrations] No migration defined for version ${version}`);
@@ -1284,6 +1287,115 @@ export async function migration_v15(database: SQLite.SQLiteDatabase): Promise<vo
   }
 
   console.log('[Migration v15] Successfully applied migration v15');
+}
+
+async function migration_v16(database: SQLite.SQLiteDatabase): Promise<void> {
+  console.log('[Migration v16] Adding splits, tags, merchant rules, quick templates, saved filters, and reimbursable flags');
+
+  const [txColsResult] = await database.executeSql('PRAGMA table_info(transactions);');
+  const txCols = new Set<string>();
+  for (let i = 0; i < txColsResult.rows.length; i++) {
+    txCols.add(txColsResult.rows.item(i).name);
+  }
+
+  if (!txCols.has('is_reimbursable')) {
+    await database.executeSql(
+      'ALTER TABLE transactions ADD COLUMN is_reimbursable INTEGER NOT NULL DEFAULT 0;'
+    );
+  }
+  if (!txCols.has('reimbursement_debt_id')) {
+    await database.executeSql(
+      'ALTER TABLE transactions ADD COLUMN reimbursement_debt_id TEXT;'
+    );
+  }
+
+  await database.executeSql(`
+    CREATE TABLE IF NOT EXISTS transaction_splits (
+      id TEXT PRIMARY KEY,
+      transaction_id TEXT NOT NULL,
+      category_id TEXT NOT NULL,
+      amount REAL NOT NULL,
+      note TEXT,
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY (transaction_id) REFERENCES transactions(id) ON DELETE CASCADE,
+      FOREIGN KEY (category_id) REFERENCES categories(id)
+    );
+  `);
+
+  await database.executeSql(`
+    CREATE TABLE IF NOT EXISTS tags (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      color TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+  `);
+
+  await database.executeSql(`
+    CREATE TABLE IF NOT EXISTS transaction_tags (
+      transaction_id TEXT NOT NULL,
+      tag_id TEXT NOT NULL,
+      PRIMARY KEY (transaction_id, tag_id),
+      FOREIGN KEY (transaction_id) REFERENCES transactions(id) ON DELETE CASCADE,
+      FOREIGN KEY (tag_id) REFERENCES tags(id) ON DELETE CASCADE
+    );
+  `);
+
+  await database.executeSql(`
+    CREATE TABLE IF NOT EXISTS merchant_rules (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      pattern TEXT NOT NULL,
+      match_type TEXT NOT NULL DEFAULT 'contains',
+      alias_name TEXT,
+      category_id TEXT NOT NULL,
+      priority INTEGER NOT NULL DEFAULT 0,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE CASCADE
+    );
+  `);
+
+  await database.executeSql(`
+    CREATE TABLE IF NOT EXISTS quick_templates (
+      id TEXT PRIMARY KEY,
+      account_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      type TEXT NOT NULL CHECK(type IN ('income', 'expense')),
+      amount REAL NOT NULL,
+      category_id TEXT NOT NULL,
+      wallet_id TEXT NOT NULL DEFAULT 'main',
+      icon TEXT NOT NULL DEFAULT 'flash',
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE,
+      FOREIGN KEY (category_id) REFERENCES categories(id)
+    );
+  `);
+
+  await database.executeSql(`
+    CREATE TABLE IF NOT EXISTS saved_filters (
+      id TEXT PRIMARY KEY,
+      account_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      filter_json TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
+    );
+  `);
+
+  await database.executeSql('CREATE INDEX IF NOT EXISTS idx_tx_splits_tx ON transaction_splits(transaction_id);');
+  await database.executeSql('CREATE INDEX IF NOT EXISTS idx_tx_splits_cat ON transaction_splits(category_id);');
+  await database.executeSql('CREATE INDEX IF NOT EXISTS idx_tags_user ON tags(user_id);');
+  await database.executeSql('CREATE INDEX IF NOT EXISTS idx_tx_tags_tag ON transaction_tags(tag_id);');
+  await database.executeSql('CREATE INDEX IF NOT EXISTS idx_merchant_rules_user ON merchant_rules(user_id);');
+  await database.executeSql('CREATE INDEX IF NOT EXISTS idx_quick_templates_account ON quick_templates(account_id);');
+  await database.executeSql('CREATE INDEX IF NOT EXISTS idx_saved_filters_account ON saved_filters(account_id);');
+
+  console.log('[Migration v16] Successfully applied migration v16');
 }
 
 

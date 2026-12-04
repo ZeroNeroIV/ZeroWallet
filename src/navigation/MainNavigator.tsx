@@ -34,6 +34,8 @@ import TransferScreen from '../screens/accounts/TransferScreen';
 import WalletDetailScreen from '../screens/wallets/WalletDetailScreen';
 import { AnalyticsScreen } from '../screens/analytics/AnalyticsScreen';
 import { CalendarScreen } from '../screens/calendar/CalendarScreen';
+import MerchantRulesScreen from '../screens/settings/MerchantRulesScreen';
+import QuickTemplatesScreen from '../screens/transactions/QuickTemplatesScreen';
 import { useThemeColors } from '../hooks/useThemeColors';
 
 const Stack = createStackNavigator<MainStackParamList>();
@@ -303,6 +305,16 @@ export function MainNavigator() {
         name="Calendar"
         component={CalendarScreen}
         options={{ headerShown: false }}
+      />
+      <Stack.Screen
+        name="MerchantRules"
+        component={MerchantRulesScreen}
+        options={{ title: 'Merchant Rules' }}
+      />
+      <Stack.Screen
+        name="QuickTemplates"
+        component={QuickTemplatesScreen}
+        options={{ title: 'Quick Templates' }}
       />
     </Stack.Navigator>
   );

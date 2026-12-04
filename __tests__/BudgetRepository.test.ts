@@ -49,7 +49,7 @@ describe('BudgetRepository & Category Budgets Engine', () => {
       }
 
       // Spending query
-      if (sql.includes('COALESCE(SUM(COALESCE(converted_amount, amount)), 0)') && sql.includes('transactions')) {
+      if (sql.includes('COALESCE(SUM(COALESCE(t.converted_amount, t.amount)), 0)') && sql.includes('transactions')) {
         const [accId, catId, start, end] = params;
         const matching = inMemoryTransactions.filter(
           (t) =>

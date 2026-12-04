@@ -26,6 +26,8 @@ const FIELD_MAPPINGS: FieldMapping[] = [
   { field: 'originalAmount', column: 'original_amount' },
   { field: 'exchangeRate', column: 'exchange_rate' },
   { field: 'convertedAmount', column: 'converted_amount' },
+  { field: 'isReimbursable', column: 'is_reimbursable' },
+  { field: 'reimbursementDebtId', column: 'reimbursement_debt_id' },
 ];
 
 export class TransactionRepository extends BaseRepository<Transaction, TransactionInput> {
@@ -40,6 +42,12 @@ export class TransactionRepository extends BaseRepository<Transaction, Transacti
       rawRecurring === true ||
       rawRecurring === '1' ||
       String(rawRecurring).toLowerCase() === 'true';
+
+    const rawReimbursable = row.is_reimbursable;
+    const isReimbursable =
+      rawReimbursable === 1 ||
+      rawReimbursable === true ||
+      rawReimbursable === '1';
 
     return {
       id: row.id as string,
@@ -60,6 +68,8 @@ export class TransactionRepository extends BaseRepository<Transaction, Transacti
       originalAmount: row.original_amount as number | undefined,
       exchangeRate: row.exchange_rate as number | undefined,
       convertedAmount: row.converted_amount as number | undefined,
+      isReimbursable,
+      reimbursementDebtId: (row.reimbursement_debt_id as string) || undefined,
       createdAt: Number(row.created_at ?? 0) || 0,
       updatedAt: Number(row.updated_at ?? 0) || 0,
     };
