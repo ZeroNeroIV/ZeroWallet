@@ -1,10 +1,12 @@
 // Wallet Repository — extends BaseRepository
-import { executeSql } from '../index';
+import { v4 as uuidv4 } from 'uuid';
+import { executeSql, withTransaction } from '../index';
 import { BaseRepository } from '../BaseRepository';
 import type { Wallet } from '../../types/models';
 import type { FieldMapping } from '../types';
 import { WALLET_META } from '../../utils/wallets';
 import { VAULT_TYPE_VALUES } from '../../domain/vault/VaultType';
+import { roundMoney } from '../../utils/balanceCalculator';
 import { useAccountStore } from '../../store/accountStore';
 
 const FIELD_MAPPINGS: FieldMapping[] = [
@@ -21,16 +23,23 @@ export class WalletRepository extends BaseRepository<Wallet> {
   protected fieldMappings = FIELD_MAPPINGS;
 
   protected mapRow(row: Record<string, unknown>): Wallet {
+    const rawDefault = row.is_default;
+    const isDefault =
+      rawDefault === 1 ||
+      rawDefault === true ||
+      rawDefault === '1' ||
+      String(rawDefault).toLowerCase() === 'true';
+
     return {
       id: row.id as string,
       accountId: row.account_id as string,
       name: row.name as string,
       icon: row.icon as string,
       color: row.color as string,
-      isDefault: (row.is_default as number) === 1,
-      sortOrder: (row.sort_order as number) ?? 0,
-      createdAt: row.created_at as number,
-      updatedAt: (row.updated_at as number) ?? 0,
+      isDefault,
+      sortOrder: Number(row.sort_order ?? 0) || 0,
+      createdAt: Number(row.created_at ?? 0) || 0,
+      updatedAt: Number(row.updated_at ?? 0) || 0,
     };
   }
 
@@ -96,7 +105,7 @@ export class WalletRepository extends BaseRepository<Wallet> {
 
     for (const mapping of this.fieldMappings) {
       if (flat[mapping.field] !== undefined) {
-        updateValues[mapping.column] = flat[mapping.field];
+        updateValues[mapping.column] = this.normalizeValue(flat[mapping.field]);
       }
     }
 
@@ -119,35 +128,11 @@ export class WalletRepository extends BaseRepository<Wallet> {
       }
     }
 
-    if (reassignToWalletId) {
-      if (reassignToWalletId === id) {
-        throw new Error('Destination wallet must be different from the wallet being deleted.');
-      }
-      // Atomically reassign all historical references to destination wallet
-      if (accountId) {
-        await executeSql(
-          'UPDATE transactions SET vault_type = ? WHERE vault_type = ? AND account_id = ?',
-          [reassignToWalletId, id, accountId]
-        );
-        await executeSql(
-          'UPDATE transactions SET wallet_id = ? WHERE wallet_id = ? AND account_id = ?',
-          [reassignToWalletId, id, accountId]
-        );
-        await executeSql(
-          'UPDATE subscriptions SET vault_type = ? WHERE vault_type = ? AND account_id = ?',
-          [reassignToWalletId, id, accountId]
-        );
-        await executeSql(
-          'UPDATE recurring_expenses SET vault_type = ? WHERE vault_type = ? AND account_id = ?',
-          [reassignToWalletId, id, accountId]
-        );
-      } else {
-        await executeSql('UPDATE transactions SET vault_type = ? WHERE vault_type = ?', [reassignToWalletId, id]);
-        await executeSql('UPDATE transactions SET wallet_id = ? WHERE wallet_id = ?', [reassignToWalletId, id]);
-        await executeSql('UPDATE subscriptions SET vault_type = ? WHERE vault_type = ?', [reassignToWalletId, id]);
-        await executeSql('UPDATE recurring_expenses SET vault_type = ? WHERE vault_type = ?', [reassignToWalletId, id]);
-      }
-    } else {
+    if (reassignToWalletId && reassignToWalletId === id) {
+      throw new Error('Destination wallet must be different from the wallet being deleted.');
+    }
+
+    if (!reassignToWalletId) {
       const usage = await this.getWalletUsage(id, accountId);
       const totalUsage = usage.transactions + usage.subscriptions + usage.recurring;
       if (totalUsage > 0) {
@@ -155,19 +140,97 @@ export class WalletRepository extends BaseRepository<Wallet> {
       }
     }
 
-    if (accountId) {
-      await executeSql('DELETE FROM wallets WHERE id = ? AND account_id = ?', [id, accountId]);
-    } else {
-      await executeSql('DELETE FROM wallets WHERE id = ?', [id]);
-    }
+    const existing = accountId
+      ? await this.findByAccountAndId(accountId, id)
+      : await this.findById(id);
+    const wasDefault = Boolean(existing?.isDefault);
+    const targetAccountId = accountId ?? existing?.accountId;
+
+    await withTransaction(async (tx) => {
+      if (reassignToWalletId) {
+        if (targetAccountId) {
+          await tx.executeSql(
+            'UPDATE transactions SET vault_type = ? WHERE vault_type = ? AND account_id = ?',
+            [reassignToWalletId, id, targetAccountId]
+          );
+          await tx.executeSql(
+            'UPDATE transactions SET wallet_id = ? WHERE wallet_id = ? AND account_id = ?',
+            [reassignToWalletId, id, targetAccountId]
+          );
+          await tx.executeSql(
+            'UPDATE transactions SET destination_wallet_id = ? WHERE destination_wallet_id = ? AND account_id = ?',
+            [reassignToWalletId, id, targetAccountId]
+          );
+          await tx.executeSql(
+            'UPDATE subscriptions SET vault_type = ? WHERE vault_type = ? AND account_id = ?',
+            [reassignToWalletId, id, targetAccountId]
+          );
+          await tx.executeSql(
+            'UPDATE recurring_expenses SET vault_type = ? WHERE vault_type = ? AND account_id = ?',
+            [reassignToWalletId, id, targetAccountId]
+          );
+          try {
+            await tx.executeSql(
+              'UPDATE recurring_transactions SET wallet_id = ? WHERE wallet_id = ? AND account_id = ?',
+              [reassignToWalletId, id, targetAccountId]
+            );
+            await tx.executeSql(
+              'UPDATE recurring_transactions SET destination_wallet_id = ? WHERE destination_wallet_id = ? AND account_id = ?',
+              [reassignToWalletId, id, targetAccountId]
+            );
+          } catch (rtErr) {
+            console.warn('[WalletRepository] recurring_transactions reassign notice:', rtErr);
+          }
+        } else {
+          await tx.executeSql('UPDATE transactions SET vault_type = ? WHERE vault_type = ?', [reassignToWalletId, id]);
+          await tx.executeSql('UPDATE transactions SET wallet_id = ? WHERE wallet_id = ?', [reassignToWalletId, id]);
+          await tx.executeSql('UPDATE transactions SET destination_wallet_id = ? WHERE destination_wallet_id = ?', [reassignToWalletId, id]);
+          await tx.executeSql('UPDATE subscriptions SET vault_type = ? WHERE vault_type = ?', [reassignToWalletId, id]);
+          await tx.executeSql('UPDATE recurring_expenses SET vault_type = ? WHERE vault_type = ?', [reassignToWalletId, id]);
+          try {
+            await tx.executeSql('UPDATE recurring_transactions SET wallet_id = ? WHERE wallet_id = ?', [reassignToWalletId, id]);
+            await tx.executeSql('UPDATE recurring_transactions SET destination_wallet_id = ? WHERE destination_wallet_id = ?', [reassignToWalletId, id]);
+          } catch (rtErr) {
+            console.warn('[WalletRepository] recurring_transactions reassign notice:', rtErr);
+          }
+        }
+      }
+
+      if (targetAccountId) {
+        await tx.executeSql('DELETE FROM wallets WHERE id = ? AND account_id = ?', [id, targetAccountId]);
+      } else {
+        await tx.executeSql('DELETE FROM wallets WHERE id = ?', [id]);
+      }
+
+      if (wasDefault && targetAccountId) {
+        if (reassignToWalletId) {
+          await tx.executeSql(
+            'UPDATE wallets SET is_default = 1, updated_at = ? WHERE id = ? AND account_id = ?',
+            [Date.now(), reassignToWalletId, targetAccountId]
+          );
+        } else {
+          const remaining = await tx.executeSql<{ id: string }>(
+            'SELECT id FROM wallets WHERE account_id = ? ORDER BY sort_order ASC, created_at ASC LIMIT 1',
+            [targetAccountId]
+          );
+          if (remaining[0]?.id) {
+            await tx.executeSql(
+              'UPDATE wallets SET is_default = 1, updated_at = ? WHERE id = ? AND account_id = ?',
+              [Date.now(), remaining[0].id, targetAccountId]
+            );
+          }
+        }
+      }
+    });
+
     useAccountStore.getState().bumpDataRevision();
   }
 
   async countTransactions(walletId: string, accountId?: string): Promise<number> {
     const sql = accountId
-      ? 'SELECT COUNT(*) as count FROM transactions WHERE vault_type = ? AND account_id = ?'
-      : 'SELECT COUNT(*) as count FROM transactions WHERE vault_type = ?';
-    const params = accountId ? [walletId, accountId] : [walletId];
+      ? 'SELECT COUNT(*) as count FROM transactions WHERE (vault_type = ? OR wallet_id = ? OR destination_wallet_id = ?) AND account_id = ?'
+      : 'SELECT COUNT(*) as count FROM transactions WHERE (vault_type = ? OR wallet_id = ? OR destination_wallet_id = ?)';
+    const params = accountId ? [walletId, walletId, walletId, accountId] : [walletId, walletId, walletId];
     const rows = await executeSql<{ count: number }>(sql, params);
     return rows[0]?.count ?? 0;
   }
@@ -182,12 +245,25 @@ export class WalletRepository extends BaseRepository<Wallet> {
   }
 
   async countRecurring(walletId: string, accountId?: string): Promise<number> {
-    const sql = accountId
+    const legacySql = accountId
       ? 'SELECT COUNT(*) as count FROM recurring_expenses WHERE vault_type = ? AND account_id = ?'
       : 'SELECT COUNT(*) as count FROM recurring_expenses WHERE vault_type = ?';
-    const params = accountId ? [walletId, accountId] : [walletId];
-    const rows = await executeSql<{ count: number }>(sql, params);
-    return rows[0]?.count ?? 0;
+    const legacyParams = accountId ? [walletId, accountId] : [walletId];
+    const legacyRows = await executeSql<{ count: number }>(legacySql, legacyParams);
+    let total = legacyRows[0]?.count ?? 0;
+
+    try {
+      const unifiedSql = accountId
+        ? 'SELECT COUNT(*) as count FROM recurring_transactions WHERE (wallet_id = ? OR destination_wallet_id = ?) AND account_id = ?'
+        : 'SELECT COUNT(*) as count FROM recurring_transactions WHERE (wallet_id = ? OR destination_wallet_id = ?)';
+      const unifiedParams = accountId ? [walletId, walletId, accountId] : [walletId, walletId];
+      const unifiedRows = await executeSql<{ count: number }>(unifiedSql, unifiedParams);
+      total += unifiedRows[0]?.count ?? 0;
+    } catch (rtErr) {
+      console.warn('[WalletRepository] recurring_transactions count notice:', rtErr);
+    }
+
+    return total;
   }
 
   async getWalletUsage(walletId: string, accountId?: string): Promise<{ transactions: number; subscriptions: number; recurring: number }> {
@@ -203,21 +279,16 @@ export class WalletRepository extends BaseRepository<Wallet> {
    * Purpose: Atomically update the sort_order of all wallets in an account.
    */
   async reorderWallets(accountId: string, orderedIds: string[]): Promise<void> {
-    await executeSql('BEGIN TRANSACTION;');
-    try {
+    await withTransaction(async (tx) => {
       const now = Date.now();
       for (let i = 0; i < orderedIds.length; i++) {
-        await executeSql(
+        await tx.executeSql(
           'UPDATE wallets SET sort_order = ?, updated_at = ? WHERE id = ? AND account_id = ?;',
           [i, now, orderedIds[i], accountId]
         );
       }
-      await executeSql('COMMIT;');
-      useAccountStore.getState().bumpDataRevision();
-    } catch (err) {
-      await executeSql('ROLLBACK;');
-      throw err;
-    }
+    });
+    useAccountStore.getState().bumpDataRevision();
   }
 
   /**
@@ -237,8 +308,8 @@ export class WalletRepository extends BaseRepository<Wallet> {
       if (!meta) continue;
       await executeSql(
         `INSERT OR IGNORE INTO wallets (id, account_id, name, icon, color, is_default, sort_order, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)`,
-        [key, accountId, meta.name, meta.icon, meta.color, orderIndex++, now, now]
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [key, accountId, meta.name, meta.icon, meta.color, key === 'main' ? 1 : 0, orderIndex++, now, now]
       );
     }
     return this.findByAccount(accountId);
@@ -283,22 +354,28 @@ export class WalletRepository extends BaseRepository<Wallet> {
     const result: Record<string, number> = {};
     for (const r of rows) {
       const net = (Number(r.inflow) || 0) - (Number(r.outflow) || 0);
-      result[r.wallet_id] = Math.round(net * 1000) / 1000;
+      result[r.wallet_id] = roundMoney(net);
     }
     return result;
   }
 }
+
+let slugSequence = 0;
 
 /**
  * Purpose: Build a slug-based id for a user-created wallet.
  * Slugs keep ids (and therefore balance keys) readable and URL-safe.
  */
 export function slugWalletId(name: string): string {
-  const slug = name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 24) || 'wallet';
-  const suffix = Date.now().toString(36).slice(-4);
+  const slug =
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 24) || 'wallet';
+  slugSequence = (slugSequence + 1) % 1679616;
+  const seq = slugSequence.toString(36);
+  const entropy = `${Math.random().toString(36).slice(2, 6)}${uuidv4().replace(/-/g, '').slice(0, 4)}`;
+  const suffix = `${Date.now().toString(36).slice(-4)}${seq}${entropy}`;
   return `w_${slug}-${suffix}`;
 }

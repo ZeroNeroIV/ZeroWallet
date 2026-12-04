@@ -19,6 +19,7 @@
  *   - Recalculates and persists wallet balances for the account
  */
 
+import { withTransaction } from '../database/index';
 import { TransactionRepository } from '../database/repositories/TransactionRepository';
 import { CategoryRepository } from '../database/repositories/CategoryRepository';
 import { WalletRepository } from '../database/repositories/WalletRepository';
@@ -34,13 +35,11 @@ import type { VaultType } from '../types/models';
  */
 export async function syncBalancesFromDatabase(accountId: string): Promise<void> {
   const txRepo = new TransactionRepository();
-  const walletRepo = new WalletRepository();
   const txs = await txRepo.findByAccount(accountId);
   const recalculated = calculateVaultBalances(txs);
   const accountStore = useAccountStore.getState();
-  accountStore.updateBalance(accountId, recalculated);
+  accountStore.replaceBalance(accountId, recalculated);
   accountStore.bumpDataRevision();
-  await walletRepo.getDerivedBalances(accountId);
 }
 
 export async function transferBetweenWallets(
@@ -53,7 +52,8 @@ export async function transferBetweenWallets(
   currency: string = 'USD',
   allowOverdraft: boolean = false,
 ): Promise<void> {
-  if (!amount || amount <= 0) {
+  const normalizedAmount = roundMoney(amount);
+  if (!Number.isFinite(amount) || normalizedAmount <= 0) {
     throw new Error('Transfer amount must be positive');
   }
   if (from === to) {
@@ -77,7 +77,7 @@ export async function transferBetweenWallets(
 
   // 2. Balance check against pure derived balance (unless overdraft explicitly permitted or credit wallet)
   const isCredit = fromWallet?.icon?.includes('credit') || fromWallet?.name?.toLowerCase().includes('credit');
-  if (!allowOverdraft && !isCredit && roundMoney(fromBalance) < roundMoney(amount)) {
+  if (!allowOverdraft && !isCredit && roundMoney(fromBalance) < normalizedAmount) {
     throw new Error(`Insufficient funds in ${fromName}. Available: ${currency} ${fromBalance.toFixed(2)}`);
   }
 
@@ -86,34 +86,36 @@ export async function transferBetweenWallets(
   const inCategory = await categoryRepo.ensureTransferCategory(userId, 'income');
   const now = Date.now();
 
-  // Outgoing leg
-  await txRepo.create({
-    accountId,
-    type: 'expense',
-    amount,
-    categoryId: outCategory.id,
-    description: `Transfer out: ${note}`,
-    date: now,
-    vaultType: from as VaultType,
-    walletId: from,
-    destinationWalletId: to,
-    isRecurring: false,
-    currency,
-  });
+  await withTransaction(async () => {
+    // Outgoing leg
+    await txRepo.create({
+      accountId,
+      type: 'expense',
+      amount: normalizedAmount,
+      categoryId: outCategory.id,
+      description: `Transfer out: ${note}`,
+      date: now,
+      vaultType: from as VaultType,
+      walletId: from,
+      destinationWalletId: to,
+      isRecurring: false,
+      currency,
+    });
 
-  // Incoming leg
-  await txRepo.create({
-    accountId,
-    type: 'income',
-    amount,
-    categoryId: inCategory.id,
-    description: `Transfer in: ${note}`,
-    date: now,
-    vaultType: to as VaultType,
-    walletId: to,
-    destinationWalletId: from,
-    isRecurring: false,
-    currency,
+    // Incoming leg
+    await txRepo.create({
+      accountId,
+      type: 'income',
+      amount: normalizedAmount,
+      categoryId: inCategory.id,
+      description: `Transfer in: ${note}`,
+      date: now,
+      vaultType: to as VaultType,
+      walletId: to,
+      destinationWalletId: from,
+      isRecurring: false,
+      currency,
+    });
   });
 
   // Refresh persisted balances for legacy listeners

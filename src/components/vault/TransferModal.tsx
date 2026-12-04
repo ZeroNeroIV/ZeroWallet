@@ -15,6 +15,7 @@ import { spacing } from '../../theme/spacing';
 import { typography } from '../../theme/typography';
 import { VaultType } from '../../types/models';
 import { getWalletBalance, walletShortName } from '../../utils/wallets';
+import { formatCurrency } from '../../utils/currencyFormatter';
 import type { VaultBalances } from '../../utils/balanceCalculator';
 import type { Wallet } from '../../types/models';
 
@@ -24,6 +25,7 @@ interface TransferModalProps {
   onTransfer: (from: VaultType, to: VaultType, amount: number) => Promise<void>;
   wallets: Wallet[];
   balances: VaultBalances;
+  currency?: string;
 }
 
 export const TransferModal: React.FC<TransferModalProps> = ({
@@ -32,9 +34,12 @@ export const TransferModal: React.FC<TransferModalProps> = ({
   onTransfer,
   wallets,
   balances,
+  currency = 'USD',
 }) => {
-  const [fromVault, setFromVault] = useState<VaultType>('main');
-  const [toVault, setToVault] = useState<VaultType>('savings');
+  const [fromVault, setFromVault] = useState<VaultType>(wallets[0]?.id ?? 'main');
+  const [toVault, setToVault] = useState<VaultType>(
+    wallets[1]?.id ?? wallets[0]?.id ?? 'savings'
+  );
   const [amount, setAmount] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -54,13 +59,17 @@ export const TransferModal: React.FC<TransferModalProps> = ({
   useEffect(() => {
     const ids = wallets.map((w) => w.id);
     if (ids.length === 0) return;
-    if (!ids.includes(fromVault)) {
-      setFromVault(ids[0]);
-    }
-    if (!ids.includes(toVault) || toVault === fromVault) {
-      setToVault(ids.find((id) => id !== fromVault) ?? ids[0]);
-    }
-  }, [wallets]);
+    setFromVault((prevFrom) => {
+      const nextFrom = ids.includes(prevFrom) ? prevFrom : ids[0];
+      setToVault((prevTo) => {
+        if (ids.includes(prevTo) && prevTo !== nextFrom) {
+          return prevTo;
+        }
+        return ids.find((id) => id !== nextFrom) ?? ids[0];
+      });
+      return nextFrom;
+    });
+  }, [wallets, visible]);
 
   const validate = () => {
     setError('');
@@ -111,10 +120,12 @@ export const TransferModal: React.FC<TransferModalProps> = ({
   };
 
   const resetAndClose = () => {
+    const firstId = wallets[0]?.id ?? 'main';
+    const secondId = wallets.find((w) => w.id !== firstId)?.id ?? firstId;
     setAmount('');
     setError('');
-    setFromVault('main');
-    setToVault('savings');
+    setFromVault(firstId);
+    setToVault(secondId);
     onClose();
   };
 
@@ -170,7 +181,7 @@ export const TransferModal: React.FC<TransferModalProps> = ({
                     {vault.label}
                   </Text>
                   <Text style={styles.vaultBalance}>
-                    ${vault.balance.toFixed(3)}
+                    {formatCurrency(vault.balance, currency)}
                   </Text>
                 </TouchableOpacity>
               ))}
@@ -219,7 +230,7 @@ export const TransferModal: React.FC<TransferModalProps> = ({
                     {vault.label}
                   </Text>
                   <Text style={styles.vaultBalance}>
-                    ${vault.balance.toFixed(3)}
+                    {formatCurrency(vault.balance, currency)}
                   </Text>
                 </TouchableOpacity>
               ))}

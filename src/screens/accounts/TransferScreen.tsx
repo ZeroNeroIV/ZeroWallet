@@ -1,5 +1,5 @@
 // Simplizum Transfer Screen — Dedicated Visual Route Transfer with Live Derived Balances
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -20,12 +20,12 @@ import { useAuthStore } from '../../store/authStore';
 import { AccountRepository } from '../../database/repositories/AccountRepository';
 import { WalletRepository } from '../../database/repositories/WalletRepository';
 import { transferBetweenWallets, syncBalancesFromDatabase } from '../../services/walletTransferService';
+import { roundMoney } from '../../utils/balanceCalculator';
 import { useWallets } from '../../hooks/useWallets';
 import { useThemeColors } from '../../hooks/useThemeColors';
 import { formatCurrency } from '../../utils/currencyFormatter';
 import { triggerHaptic } from '../../services/haptics/hapticFeedback';
 import { borderRadius } from '../../theme/spacing';
-import type { Wallet } from '../../types/models';
 
 type TransferNavigationProp = StackNavigationProp<MainStackParamList, 'Transfer'>;
 type TransferRouteProp = RouteProp<MainStackParamList, 'Transfer'>;
@@ -47,6 +47,7 @@ export default function TransferScreen() {
   const [description, setDescription] = useState('');
   const [loading, setLoading] = useState(false);
   const [walletPickerMode, setWalletPickerMode] = useState<'from' | 'to' | null>(null);
+  const hasAppliedParamsRef = useRef(false);
 
   // Load live derived balances and currency
   const loadLiveBalances = useCallback(async () => {
@@ -72,26 +73,37 @@ export default function TransferScreen() {
     }, [loadLiveBalances, currentAccountId])
   );
 
-  // Initialize selected wallets based on route params or available wallets
+  // Initialize selected wallets based on route params (once) or available wallets
   useEffect(() => {
     if (wallets.length < 2) return;
 
     const paramFrom = route.params?.fromWalletId;
     const paramTo = route.params?.toWalletId;
+    const shouldApplyParams = !hasAppliedParamsRef.current;
+    hasAppliedParamsRef.current = true;
 
-    if (paramFrom && wallets.some((w) => w.id === paramFrom)) {
-      setFromWalletId(paramFrom);
-    } else if (!fromWalletId || !wallets.some((w) => w.id === fromWalletId)) {
-      setFromWalletId(wallets[0].id);
+    let nextFrom = fromWalletId;
+    if (shouldApplyParams && paramFrom && wallets.some((w) => w.id === paramFrom)) {
+      nextFrom = paramFrom;
+    } else if (!nextFrom || !wallets.some((w) => w.id === nextFrom)) {
+      nextFrom = wallets[0].id;
     }
 
-    if (paramTo && wallets.some((w) => w.id === paramTo)) {
-      setToWalletId(paramTo);
-    } else if (!toWalletId || toWalletId === fromWalletId || !wallets.some((w) => w.id === toWalletId)) {
-      const fallback = wallets.find((w) => w.id !== (paramFrom || wallets[0].id));
-      if (fallback) setToWalletId(fallback.id);
+    let nextTo = toWalletId;
+    if (
+      shouldApplyParams &&
+      paramTo &&
+      paramTo !== nextFrom &&
+      wallets.some((w) => w.id === paramTo)
+    ) {
+      nextTo = paramTo;
+    } else if (!nextTo || nextTo === nextFrom || !wallets.some((w) => w.id === nextTo)) {
+      nextTo = wallets.find((w) => w.id !== nextFrom)?.id || wallets[0].id;
     }
-  }, [wallets, route.params]);
+
+    if (nextFrom !== fromWalletId) setFromWalletId(nextFrom);
+    if (nextTo !== toWalletId) setToWalletId(nextTo);
+  }, [wallets, route.params?.fromWalletId, route.params?.toWalletId, fromWalletId, toWalletId]);
 
   const fromWallet = useMemo(() => wallets.find((w) => w.id === fromWalletId), [wallets, fromWalletId]);
   const toWallet = useMemo(() => wallets.find((w) => w.id === toWalletId), [wallets, toWalletId]);
@@ -115,8 +127,8 @@ export default function TransferScreen() {
   const handleQuickPercent = (percent: number) => {
     triggerHaptic('selection');
     const available = Math.max(0, fromBalance);
-    const calculated = (available * percent).toFixed(2);
-    setAmount(calculated);
+    const calculated = roundMoney(available * percent);
+    setAmount(String(calculated));
   };
 
   const handleTransfer = async () => {
@@ -386,7 +398,7 @@ export default function TransferScreen() {
             },
           ]}
         >
-          <Text style={[styles.microLabel, { color: themeColors.textMuted, marginBottom: 8 }]}>
+          <Text style={[styles.microLabel, styles.microLabelSpaced, { color: themeColors.textMuted }]}>
             TRANSFER AMOUNT ({accountCurrency})
           </Text>
 
@@ -443,7 +455,7 @@ export default function TransferScreen() {
             },
           ]}
         >
-          <Text style={[styles.microLabel, { color: themeColors.textMuted, marginBottom: 8 }]}>
+          <Text style={[styles.microLabel, styles.microLabelSpaced, { color: themeColors.textMuted }]}>
             OPTIONAL NOTE
           </Text>
           <TextInput
@@ -515,7 +527,7 @@ export default function TransferScreen() {
               </TouchableOpacity>
             </View>
 
-            <ScrollView style={{ maxHeight: 360 }}>
+            <ScrollView style={styles.pickerScroll}>
               {wallets.map((w) => {
                 const isSelected =
                   walletPickerMode === 'from' ? fromWalletId === w.id : toWalletId === w.id;
@@ -539,9 +551,9 @@ export default function TransferScreen() {
                     }}
                     style={[
                       styles.pickerOption,
+                      isOpposite ? styles.pickerOptionDisabled : null,
                       {
                         borderBottomColor: themeColors.hairline,
-                        opacity: isOpposite ? 0.4 : 1,
                       },
                     ]}
                   >
@@ -770,6 +782,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 14,
     borderBottomWidth: 1,
+  },
+  pickerOptionDisabled: {
+    opacity: 0.4,
+  },
+  pickerScroll: {
+    maxHeight: 360,
+  },
+  microLabelSpaced: {
+    marginBottom: 8,
   },
   pickerLeft: {
     flexDirection: 'row',

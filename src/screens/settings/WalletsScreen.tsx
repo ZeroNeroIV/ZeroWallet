@@ -25,6 +25,7 @@ import { TransactionRepository } from '../../database/repositories/TransactionRe
 import { CategoryRepository } from '../../database/repositories/CategoryRepository';
 import { useWallets } from '../../hooks/useWallets';
 import { useThemeColors } from '../../hooks/useThemeColors';
+import { syncBalancesFromDatabase } from '../../services/walletTransferService';
 import { formatCurrency } from '../../utils/currencyFormatter';
 import { triggerHaptic } from '../../services/haptics/hapticFeedback';
 import { borderRadius } from '../../theme/spacing';
@@ -64,7 +65,7 @@ export default function WalletsScreen() {
     } catch (err) {
       console.warn('[WalletsScreen] loadData error:', err);
     }
-  }, [currentAccountId, dataRevision]);
+  }, [currentAccountId]);
 
   const insets = useSafeAreaInsets();
   const activeTabIndex = useNavigationTabStore((s) => s.activeTabIndex);
@@ -75,6 +76,10 @@ export default function WalletsScreen() {
       loadData();
     }, [refresh, loadData])
   );
+
+  useEffect(() => {
+    loadData();
+  }, [loadData, dataRevision]);
 
   // Reload when user switches to Wallets tab
   useEffect(() => {
@@ -172,6 +177,7 @@ export default function WalletsScreen() {
               if (!currentAccountId) return;
               const repo = new WalletRepository();
               await repo.delete(wallet.id, currentAccountId, destination.id);
+              await syncBalancesFromDatabase(currentAccountId);
               triggerHaptic('notificationSuccess');
               await Promise.all([refresh(), loadData()]);
             } catch (err: any) {
@@ -193,6 +199,7 @@ export default function WalletsScreen() {
   }) => {
     if (!currentAccountId || !currentUser) return;
     const repo = new WalletRepository();
+    let targetId = data.id;
 
     if (data.id) {
       // Update existing
@@ -216,17 +223,23 @@ export default function WalletsScreen() {
         isDefault: data.isDefault,
         sortOrder: wallets.length,
       });
+      targetId = created.id;
 
-      // If initial starting balance was supplied, create initial deposit transaction
-      if (data.initialBalance && data.initialBalance > 0) {
+      // If initial starting balance was supplied, create initial adjustment transaction
+      const initialAmt = Number(data.initialBalance);
+      if (Number.isFinite(initialAmt) && initialAmt !== 0) {
         const catRepo = new CategoryRepository();
         const txRepo = new TransactionRepository();
-        const depositCat = await catRepo.ensureTransferCategory(currentUser.id, 'income');
+        const isNegative = initialAmt < 0;
+        const depositCat = await catRepo.ensureTransferCategory(
+          currentUser.id,
+          isNegative ? 'expense' : 'income'
+        );
 
         await txRepo.create({
           accountId: currentAccountId,
-          type: 'income',
-          amount: data.initialBalance,
+          type: isNegative ? 'expense' : 'income',
+          amount: Math.abs(initialAmt),
           categoryId: depositCat.id,
           description: `Initial balance for ${data.name}`,
           date: Date.now(),
@@ -238,16 +251,17 @@ export default function WalletsScreen() {
       }
     }
 
-    // If marked default, unset others
-    if (data.isDefault) {
+    // If marked default, unset all other wallets while preserving targetId
+    if (data.isDefault && targetId) {
       const all = await repo.findByAccount(currentAccountId);
       for (const item of all) {
-        if (item.isDefault && item.id !== (data.id || '')) {
+        if (item.isDefault && item.id !== targetId) {
           await repo.update(item.id, { isDefault: false }, currentAccountId);
         }
       }
     }
 
+    await syncBalancesFromDatabase(currentAccountId);
     await Promise.all([refresh(), loadData()]);
   };
 
@@ -343,7 +357,7 @@ export default function WalletsScreen() {
         style={styles.scroll}
         contentContainerStyle={[
           styles.scrollContent,
-          { paddingBottom: Platform.OS === 'ios' ? 120 : 100 },
+          Platform.OS === 'ios' ? styles.scrollContentIos : styles.scrollContentAndroid,
         ]}
         showsVerticalScrollIndicator={false}
         refreshControl={
@@ -396,7 +410,7 @@ export default function WalletsScreen() {
               name="swap-vertical"
               size={16}
               color={themeColors.text}
-              style={{ marginRight: 6 }}
+              style={styles.actionBtnIcon}
             />
             <Text style={[styles.actionBtnText, { color: themeColors.text }]}>
               TRANSFER FUNDS
@@ -499,6 +513,12 @@ const styles = StyleSheet.create({
   scrollContent: {
     padding: 20,
   },
+  scrollContentIos: {
+    paddingBottom: 120,
+  },
+  scrollContentAndroid: {
+    paddingBottom: 100,
+  },
   commandCard: {
     borderWidth: 1,
     borderRadius: borderRadius.xs, // 2px subtle corner
@@ -542,6 +562,9 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
     letterSpacing: 0.8,
+  },
+  actionBtnIcon: {
+    marginRight: 6,
   },
   sectionHeader: {
     flexDirection: 'row',

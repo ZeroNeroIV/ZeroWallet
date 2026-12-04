@@ -5,7 +5,6 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  Alert,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -64,7 +63,6 @@ const WALLET_FEATURES: Record<VaultType, string[]> = {
 
 export const VaultManagementScreen: React.FC = () => {
   const { currentAccountId, currentUser } = useAuthStore();
-  const { balances } = useAccountStore();
   const { wallets } = useWallets();
   const themeColors = useThemeColors();
 
@@ -84,13 +82,7 @@ export const VaultManagementScreen: React.FC = () => {
     availableBalance: 0,
   });
 
-  useFocusEffect(
-    useCallback(() => {
-      loadBalance();
-    }, [currentAccountId, balances])
-  );
-
-  const loadBalance = async () => {
+  const loadBalance = useCallback(async () => {
     if (!currentAccountId) return;
 
     // Recalculate from DB truth first so the screen never shows stale
@@ -124,28 +116,28 @@ export const VaultManagementScreen: React.FC = () => {
       };
 
     setCurrentBalance(balance);
-  };
+  }, [currentAccountId]);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadBalance();
+    }, [loadBalance])
+  );
 
   const handleTransfer = async (from: VaultType, to: VaultType, amount: number) => {
     if (!currentAccountId || !currentUser) {
       throw new Error('User not found');
     }
 
+    let currency = 'USD';
     try {
-      // Record the move as paired transfer transactions so it stays
-      // visible in history and survives balance recalculation
-      let currency = 'USD';
-      try {
-        const account = await new AccountRepository().findById(currentAccountId);
-        if (account?.currency) currency = account.currency;
-      } catch {
-        // keep default
-      }
-      await transferBetweenWallets(currentAccountId, currentUser.id, from, to, amount, undefined, currency);
-      await loadBalance();
-    } catch (error: any) {
-      throw error;
+      const account = await new AccountRepository().findById(currentAccountId);
+      if (account?.currency) currency = account.currency;
+    } catch {
+      // keep default
     }
+    await transferBetweenWallets(currentAccountId, currentUser.id, from, to, amount, undefined, currency);
+    await loadBalance();
   };
 
   const vaultDetails = wallets.map((wallet) => {
@@ -193,7 +185,7 @@ export const VaultManagementScreen: React.FC = () => {
         <View style={styles.detailsContainer}>
           <Text style={styles.sectionTitle}>About Your Wallets</Text>
 
-          {vaultDetails.map((vault, index) => (
+          {vaultDetails.map((vault) => (
             <View key={vault.name} style={styles.vaultDetailCard}>
               <View style={styles.vaultDetailHeader}>
                 <View
@@ -258,6 +250,7 @@ export const VaultManagementScreen: React.FC = () => {
         onTransfer={handleTransfer}
         wallets={wallets}
         balances={currentBalance}
+        currency={accountCurrency}
       />
     </View>
   );

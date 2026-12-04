@@ -23,10 +23,18 @@ describe('Flexible Wallets & Settings Backup Restoration', () => {
     inMemorySubscriptions = [];
     inMemoryRecurring = [];
 
-    jest.spyOn(dbModule, 'executeSql').mockImplementation(async (sql: string, params: any[] = []) => {
+    const mockExecuteSql = jest.fn(async (sql: string, params: any[] = []) => {
       executedSqlList.push({ sql, params });
 
       // Wallets queries
+      if (sql.includes('SELECT id FROM wallets WHERE account_id = ?')) {
+        const accountId = params[0];
+        return inMemoryWallets.filter((w) => w.account_id === accountId).map((w) => ({ id: w.id })) as any;
+      }
+      if (sql.includes('SELECT * FROM wallets WHERE account_id = ? AND id = ?')) {
+        const [accountId, id] = params;
+        return inMemoryWallets.filter((w) => w.account_id === accountId && w.id === id) as any;
+      }
       if (sql.includes('SELECT * FROM wallets WHERE account_id = ?')) {
         const accountId = params[0];
         return inMemoryWallets.filter((w) => w.account_id === accountId) as any;
@@ -36,8 +44,15 @@ describe('Flexible Wallets & Settings Backup Restoration', () => {
         return inMemoryWallets.filter((w) => w.id === id) as any;
       }
       if (sql.includes('INSERT') && sql.includes('wallets')) {
-        const [id, account_id, name, icon, color, is_default, created_at, updated_at] = params;
-        inMemoryWallets.push({ id, account_id, name, icon, color, is_default, created_at, updated_at });
+        const [id, account_id, name, icon, color, is_default, sort_order, created_at, updated_at] = params;
+        inMemoryWallets.push({ id, account_id, name, icon, color, is_default, sort_order, created_at, updated_at });
+        return [] as any;
+      }
+      if (sql.includes('UPDATE wallets SET is_default = 1')) {
+        const [, id, account_id] = params;
+        inMemoryWallets.forEach((w) => {
+          if (w.id === id && w.account_id === account_id) w.is_default = 1;
+        });
         return [] as any;
       }
       if (sql.includes('DELETE FROM wallets WHERE id = ? AND account_id = ?')) {
@@ -52,9 +67,11 @@ describe('Flexible Wallets & Settings Backup Restoration', () => {
       }
 
       // Usage count queries
-      if (sql.includes('SELECT COUNT(*) as count FROM transactions WHERE vault_type = ?')) {
+      if (sql.includes('SELECT COUNT(*) as count FROM transactions')) {
         const [wId] = params;
-        const count = inMemoryTransactions.filter((t) => t.vault_type === wId).length;
+        const count = inMemoryTransactions.filter(
+          (t) => t.vault_type === wId || t.wallet_id === wId || t.destination_wallet_id === wId
+        ).length;
         return [{ count }] as any;
       }
       if (sql.includes('SELECT COUNT(*) as count FROM subscriptions WHERE vault_type = ?')) {
@@ -67,12 +84,29 @@ describe('Flexible Wallets & Settings Backup Restoration', () => {
         const count = inMemoryRecurring.filter((r) => r.vault_type === wId).length;
         return [{ count }] as any;
       }
+      if (sql.includes('SELECT COUNT(*) as count FROM recurring_transactions')) {
+        return [{ count: 0 }] as any;
+      }
 
       // Reassignment updates
       if (sql.includes('UPDATE transactions SET vault_type = ? WHERE vault_type = ?')) {
         const [dest, src] = params;
         inMemoryTransactions.forEach((t) => {
           if (t.vault_type === src) t.vault_type = dest;
+        });
+        return [] as any;
+      }
+      if (sql.includes('UPDATE transactions SET wallet_id = ? WHERE wallet_id = ?')) {
+        const [dest, src] = params;
+        inMemoryTransactions.forEach((t) => {
+          if (t.wallet_id === src) t.wallet_id = dest;
+        });
+        return [] as any;
+      }
+      if (sql.includes('UPDATE transactions SET destination_wallet_id = ? WHERE destination_wallet_id = ?')) {
+        const [dest, src] = params;
+        inMemoryTransactions.forEach((t) => {
+          if (t.destination_wallet_id === src) t.destination_wallet_id = dest;
         });
         return [] as any;
       }
@@ -93,6 +127,11 @@ describe('Flexible Wallets & Settings Backup Restoration', () => {
 
       return [] as any;
     });
+
+    jest.spyOn(dbModule, 'executeSql').mockImplementation(mockExecuteSql as any);
+    jest.spyOn(dbModule, 'withTransaction').mockImplementation(async (cb: any) =>
+      cb({ executeSql: mockExecuteSql })
+    );
   });
 
   afterEach(() => {

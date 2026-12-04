@@ -28,7 +28,7 @@ export class WalletService {
       this.walletRepo.findByAccountAndId(accountId, walletId),
       this.accountRepo.findById(accountId),
       this.walletRepo.getDerivedBalances(accountId),
-      this.transactionRepo.findByWallet(walletId, accountId, 100),
+      this.transactionRepo.findByWallet(walletId, accountId),
     ]);
 
     if (!wallet) return null;
@@ -54,7 +54,7 @@ export class WalletService {
       if (t.date >= thirtyDaysAgo.getTime() && t.date <= today.getTime()) {
         const key = format(new Date(t.date), 'yyyy-MM-dd');
         const entry = dayMap.get(key);
-        const amt = t.convertedAmount ?? t.amount;
+        const amt = Number(t.convertedAmount ?? t.amount) || 0;
 
         // Is this an inflow or outflow for THIS specific wallet?
         const effectiveWallet = t.walletId || t.vaultType || 'main';
@@ -68,6 +68,7 @@ export class WalletService {
           if (entry) entry.expense += amt;
           totalOutflow30Day += amt;
         } else if (t.type === 'transfer') {
+          if (isSource && isDestination) continue;
           if (isDestination) {
             if (entry) entry.income += amt;
             totalInflow30Day += amt;
@@ -87,7 +88,8 @@ export class WalletService {
       const delta = values.income - values.expense;
       cumulative += delta;
       net30DayChange += delta;
-      const d = new Date(dateStr);
+      const [year, month, day] = dateStr.split('-').map(Number);
+      const d = new Date(year, month - 1, day);
       trend30Day.push({
         date: dateStr,
         day: format(d, 'MMM d'),
