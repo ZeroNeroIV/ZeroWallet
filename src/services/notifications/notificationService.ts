@@ -14,6 +14,11 @@
  */
 
 import notifee, { AuthorizationStatus, AndroidImportance } from '@notifee/react-native';
+import { TransactionRepository } from '../../database/repositories/TransactionRepository';
+import { SubscriptionRepository } from '../../database/repositories/SubscriptionRepository';
+import { RecurringExpenseRepository } from '../../database/repositories/RecurringExpenseRepository';
+import { calculateNextBillingDate } from '../backgroundTasks/subscriptionTask';
+import { calculateNextOccurrence } from '../backgroundTasks/recurringExpenseTask';
 /**
  * Purpose: Show a low-balance warning for a wallet (display name resolved
  * by the caller so custom wallets read correctly too)
@@ -475,4 +480,129 @@ export async function showBackupNotification(
     console.error('[NotificationService] Failed to show backup notification:', error);
   }
 }
+
+export const ACTION_MARK_PAID = 'mark_paid';
+export const ACTION_SNOOZE_1D = 'snooze_1d';
+
+export async function displayActionableBillReminder(params: {
+  id: string;
+  title: string;
+  body: string;
+  itemType: 'subscription' | 'recurring';
+  entityId: string;
+  accountId: string;
+  amount: number;
+  currency: string;
+}): Promise<string | void> {
+  try {
+    const hasPermission = await checkNotificationPermission();
+    if (!hasPermission) return;
+
+    return await notifee.displayNotification({
+      id: params.id,
+      title: params.title,
+      body: params.body,
+      data: {
+        itemType: params.itemType,
+        entityId: params.entityId,
+        accountId: params.accountId,
+        amount: String(params.amount),
+        currency: params.currency,
+        title: params.title,
+        body: params.body,
+      },
+      android: {
+        channelId: CHANNEL_IDS.REMINDERS,
+        pressAction: { id: 'default' },
+        actions: [
+          { title: 'Mark Paid', pressAction: { id: ACTION_MARK_PAID } },
+          { title: 'Snooze 1d', pressAction: { id: ACTION_SNOOZE_1D } },
+        ],
+      },
+      ios: { sound: 'default' },
+    });
+  } catch (error) {
+    console.error('[NotificationService] Failed to display actionable reminder:', error);
+  }
+}
+
+export async function handleNotificationActionEvent(
+  actionId: string,
+  data?: Record<string, string | object>,
+): Promise<'paid' | 'snoozed' | 'ignored'> {
+  if (!data) return 'ignored';
+  const itemType = data.itemType as 'subscription' | 'recurring' | undefined;
+  const entityId = typeof data.entityId === 'string' ? data.entityId : undefined;
+  const accountId = typeof data.accountId === 'string' ? data.accountId : undefined;
+
+  if (actionId === ACTION_SNOOZE_1D && entityId) {
+    const snoozeMs = Date.now() + 24 * 60 * 60 * 1000;
+    await notifee.createTriggerNotification(
+      {
+        id: `snooze-${entityId}`,
+        title: (data.title as string) || 'Bill Reminder (Snoozed)',
+        body: (data.body as string) || 'Reminder snoozed for 24 hours.',
+        data: data as Record<string, string>,
+        android: { channelId: CHANNEL_IDS.REMINDERS },
+      },
+      { type: 0, timestamp: snoozeMs } as never,
+    );
+    return 'snoozed';
+  }
+
+  if (actionId === ACTION_MARK_PAID && itemType && entityId && accountId) {
+    const txRepo = new TransactionRepository();
+    const now = Date.now();
+
+    if (itemType === 'subscription') {
+      const subRepo = new SubscriptionRepository();
+      const sub = await subRepo.findById(entityId);
+      if (!sub) return 'ignored';
+
+      const currency = typeof data.currency === 'string' ? data.currency : 'USD';
+      await txRepo.create({
+        accountId,
+        walletId: 'main',
+        vaultType: 'main',
+        type: 'expense',
+        amount: sub.amount,
+        categoryId: sub.categoryId,
+        description: `${sub.name} (Quick Pay)`,
+        date: now,
+        isRecurring: true,
+        subscriptionId: sub.id,
+        currency,
+      });
+      const nextProcessing = calculateNextBillingDate(sub.billingDay, new Date(now));
+      await subRepo.update(sub.id, { lastProcessed: now, nextProcessing });
+      return 'paid';
+    }
+
+    if (itemType === 'recurring') {
+      const recRepo = new RecurringExpenseRepository();
+      const rec = await recRepo.findById(entityId);
+      if (!rec) return 'ignored';
+
+      const currency = typeof data.currency === 'string' ? data.currency : 'USD';
+      await txRepo.create({
+        accountId,
+        walletId: 'main',
+        vaultType: 'main',
+        type: 'expense',
+        amount: rec.amount,
+        categoryId: rec.categoryId,
+        description: `${rec.name} (Quick Pay)`,
+        date: now,
+        isRecurring: true,
+        currency,
+      });
+      const nextOccurrence = calculateNextOccurrence(rec.frequency, now);
+      await recRepo.update(rec.id, { lastProcessed: now, nextOccurrence });
+      return 'paid';
+    }
+  }
+
+  return 'ignored';
+}
+
 
