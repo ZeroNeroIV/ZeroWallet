@@ -1,8 +1,10 @@
 // Main Stack Navigator - All authenticated screens
 import React from 'react';
 import { createStackNavigator, CardStyleInterpolators } from '@react-navigation/stack';
-import { Easing } from 'react-native';
+import { useNavigation } from '@react-navigation/native';
+import { Easing, Linking } from 'react-native';
 import type { MainStackParamList } from '../types/navigation';
+import { handleDeepLinkUrl } from '../services/deepLinkService';
 import AccountSettingsScreen from '../screens/accounts/AccountSettingsScreen';
 import AccountsListScreen from '../screens/accounts/AccountsListScreen';
 import CreateAccountScreen from '../screens/accounts/CreateAccountScreen';
@@ -36,6 +38,8 @@ import { AnalyticsScreen } from '../screens/analytics/AnalyticsScreen';
 import { CalendarScreen } from '../screens/calendar/CalendarScreen';
 import MerchantRulesScreen from '../screens/settings/MerchantRulesScreen';
 import QuickTemplatesScreen from '../screens/transactions/QuickTemplatesScreen';
+import CsvImportScreen from '../screens/settings/CsvImportScreen';
+import FinancialReportScreen from '../screens/analytics/FinancialReportScreen';
 import { useThemeColors } from '../hooks/useThemeColors';
 
 const Stack = createStackNavigator<MainStackParamList>();
@@ -62,6 +66,22 @@ const SettingsTabRedirect: React.FC<{ navigation: any }> = ({ navigation }) => {
 
 export function MainNavigator() {
   const themeColors = useThemeColors();
+  const navigation = useNavigation<any>();
+
+  React.useEffect(() => {
+    Linking.getInitialURL()
+      .then((url) => {
+        if (url) {
+          handleDeepLinkUrl(url, (screen, params) => navigation.navigate(screen, params));
+        }
+      })
+      .catch(() => {});
+
+    const sub = Linking.addEventListener('url', ({ url }) => {
+      handleDeepLinkUrl(url, (screen, params) => navigation.navigate(screen, params));
+    });
+    return () => sub.remove();
+  }, [navigation]);
 
   return (
     <Stack.Navigator
@@ -315,6 +335,16 @@ export function MainNavigator() {
         name="QuickTemplates"
         component={QuickTemplatesScreen}
         options={{ title: 'Quick Templates' }}
+      />
+      <Stack.Screen
+        name="CsvImport"
+        component={CsvImportScreen}
+        options={{ title: 'Import Bank CSV' }}
+      />
+      <Stack.Screen
+        name="FinancialReport"
+        component={FinancialReportScreen}
+        options={{ title: 'Financial Reports' }}
       />
     </Stack.Navigator>
   );

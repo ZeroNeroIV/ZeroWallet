@@ -111,4 +111,6 @@ export type MainStackParamList = {
     | undefined;
   MerchantRules: undefined;
   QuickTemplates: undefined;
+  CsvImport: undefined;
+  FinancialReport: undefined;
 };
