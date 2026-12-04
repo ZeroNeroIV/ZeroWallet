@@ -1,6 +1,5 @@
 // Declarative function registry for Gemini function calling
 // Each entry maps 1:1 to a Gemini function_declaration object
-import type { WriteFunctionName } from '../../types/aiMutations';
 
 export interface FunctionParamProperty {
   type: string;

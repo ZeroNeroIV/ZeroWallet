@@ -126,7 +126,7 @@ export class GeminiService {
   private async handleFunctionCalls(
     functionCalls: FunctionCall[],
     previousMessages: GeminiMessage[],
-    systemPrompt: string
+    _systemPrompt: string
   ): Promise<{ text: string; pendingActions?: any[] }> {
     console.log('[GeminiService] Handling', functionCalls.length, 'function calls');
 

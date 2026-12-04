@@ -13,12 +13,11 @@ import {
   TouchableOpacity,
   ActivityIndicator,
 } from 'react-native';
-import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import type { PendingAction } from '../../types/aiMutations';
 import { spacing } from '../../theme/spacing';
 import { typography } from '../../theme/typography';
 import { useThemeColors } from '../../hooks/useThemeColors';
-import { mediumHaptic, heavyHaptic, lightHaptic } from '../../services/haptics/hapticFeedback';
+import { heavyHaptic, lightHaptic } from '../../services/haptics/hapticFeedback';
 
 interface PendingActionCardProps {
   action: PendingAction;

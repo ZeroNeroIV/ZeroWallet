@@ -103,7 +103,7 @@ export class ValidationService {
   // Generic Validation Methods (backed by shared primitives)
   // ============================================================================
 
-  private throwValidationError(fieldName: string, message: string): never {
+  throwValidationError(fieldName: string, message: string): never {
     throw new AIOperationError(
       AIOperationErrorType.VALIDATION_ERROR, message,
       `Please check the ${fieldName} field.`,

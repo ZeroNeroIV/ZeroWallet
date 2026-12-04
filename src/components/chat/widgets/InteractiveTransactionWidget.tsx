@@ -11,7 +11,7 @@ import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityI
 import { spacing } from '../../../theme/spacing';
 import { typography } from '../../../theme/typography';
 import { useThemeColors } from '../../../hooks/useThemeColors';
-import { lightHaptic, heavyHaptic, mediumHaptic } from '../../../services/haptics/hapticFeedback';
+import { heavyHaptic, mediumHaptic } from '../../../services/haptics/hapticFeedback';
 import { useAIChatStore } from '../../../store/aiChatStore';
 
 interface InteractiveTransactionWidgetProps {

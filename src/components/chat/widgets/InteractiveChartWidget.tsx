@@ -88,7 +88,7 @@ export const InteractiveChartWidget: React.FC<InteractiveChartWidgetProps> = ({
     const spacingWidth = Math.max(4, Math.min(14, Math.floor((availableForBars - barWidth * barCount) / Math.max(barCount, 1))));
 
     const result: any[] = [];
-    items.forEach((item, idx) => {
+    items.forEach((item, _idx) => {
       result.push({
         value: item.value,
         label: item.label.length > 5 ? item.label.substring(0, 4) + '..' : item.label,
