@@ -444,6 +444,7 @@ export type BudgetInput = Omit<Budget, 'id' | 'createdAt' | 'updatedAt'>;
 
 export interface BudgetStatus {
   budget: Budget;
+  baseAmount?: number;
   category?: Category;
   spent: number;
   remaining: number;

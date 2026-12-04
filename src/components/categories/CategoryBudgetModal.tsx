@@ -27,7 +27,7 @@ import { spacing, borderRadius } from '../../theme/spacing';
 import { typography } from '../../theme/typography';
 import { getCurrencySymbol } from '../../utils/currencyFormatter';
 import { triggerHaptic } from '../../services/haptics/hapticFeedback';
-import type { Category, CategoryType, Budget } from '../../types/models';
+import type { CategoryType } from '../../types/models';
 import type { CategoryWithBudget } from '../../services/categoryBudgetService';
 
 interface CategoryBudgetModalProps {
@@ -180,8 +180,9 @@ export const CategoryBudgetModal = memo(function CategoryBudgetModal({
   const handleTypeChange = (newType: CategoryType) => {
     triggerHaptic('selection');
     setType(newType);
-    if (!availableIcons.includes(selectedIcon)) {
-      setSelectedIcon(newType === 'expense' ? EXPENSE_ICONS[0] : INCOME_ICONS[0]);
+    const nextIcons = newType === 'expense' ? EXPENSE_ICONS : INCOME_ICONS;
+    if (!nextIcons.includes(selectedIcon)) {
+      setSelectedIcon(nextIcons[0]);
     }
   };
 
@@ -198,7 +199,8 @@ export const CategoryBudgetModal = memo(function CategoryBudgetModal({
   const handleQuickAddBudget = (delta: number) => {
     triggerHaptic('impactLight');
     const current = parseFloat(budgetAmount) || 0;
-    setBudgetAmount((current + delta).toString());
+    const nextValue = Math.round((current + delta) * 1000) / 1000;
+    setBudgetAmount(nextValue.toString());
   };
 
   const handleSubmit = async () => {
@@ -344,13 +346,12 @@ export const CategoryBudgetModal = memo(function CategoryBudgetModal({
                     <Text
                       style={[
                         styles.segmentText,
+                        type === 'expense'
+                          ? styles.segmentTextActive
+                          : styles.segmentTextInactive,
                         {
                           color:
                             type === 'expense' ? themeColors.text : themeColors.textMuted,
-                          fontWeight:
-                            type === 'expense'
-                              ? typography.weights.bold
-                              : typography.weights.medium,
                         },
                       ]}
                     >
@@ -374,13 +375,12 @@ export const CategoryBudgetModal = memo(function CategoryBudgetModal({
                     <Text
                       style={[
                         styles.segmentText,
+                        type === 'income'
+                          ? styles.segmentTextActive
+                          : styles.segmentTextInactive,
                         {
                           color:
                             type === 'income' ? themeColors.text : themeColors.textMuted,
-                          fontWeight:
-                            type === 'income'
-                              ? typography.weights.bold
-                              : typography.weights.medium,
                         },
                       ]}
                     >
@@ -559,7 +559,7 @@ export const CategoryBudgetModal = memo(function CategoryBudgetModal({
                         style={[styles.budgetAmountInput, { color: themeColors.text }]}
                         placeholder="0.00"
                         placeholderTextColor={themeColors.textMuted}
-                        keyboardType="numeric"
+                        keyboardType="decimal-pad"
                         value={budgetAmount}
                         onChangeText={setBudgetAmount}
                       />
@@ -580,7 +580,7 @@ export const CategoryBudgetModal = memo(function CategoryBudgetModal({
                           onPress={() => handleQuickAddBudget(inc)}
                         >
                           <Text style={[styles.chipText, { color: themeColors.textSecondary }]}>
-                            +{currencySymbol}{inc}
+                            +{currencySymbol} {inc}
                           </Text>
                         </TouchableOpacity>
                       ))}
@@ -753,6 +753,12 @@ const styles = StyleSheet.create({
   segmentText: {
     fontSize: 11,
     letterSpacing: 0.5,
+  },
+  segmentTextActive: {
+    fontWeight: typography.weights.bold,
+  },
+  segmentTextInactive: {
+    fontWeight: typography.weights.medium,
   },
   textInput: {
     borderWidth: 1,

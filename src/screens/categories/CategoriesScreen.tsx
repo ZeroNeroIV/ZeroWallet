@@ -20,7 +20,6 @@ import {
   SafeAreaView,
   StatusBar,
   ScrollView,
-  Alert,
 } from 'react-native';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import type { StackNavigationProp } from '@react-navigation/stack';
@@ -50,7 +49,10 @@ export default function CategoriesScreen() {
   const themeColors = useThemeColors();
 
   const currentUser = useAuthStore((s) => s.currentUser);
-  const currentAccountId = useAuthStore((s) => s.currentAccountId) || useAccountStore((s) => s.currentAccountId);
+  const authAccountId = useAuthStore((s) => s.currentAccountId);
+  const storeAccountId = useAccountStore((s) => s.currentAccountId);
+  const dataRevision = useAccountStore((s) => s.dataRevision);
+  const currentAccountId = authAccountId || storeAccountId;
 
   const [activeTab, setActiveTab] = useState<CategoryType>('expense');
   const [searchQuery, setSearchQuery] = useState('');
@@ -100,7 +102,7 @@ export default function CategoriesScreen() {
 
   useEffect(() => {
     loadData();
-  }, [loadData]);
+  }, [loadData, dataRevision]);
 
   useFocusEffect(
     useCallback(() => {
@@ -253,15 +255,14 @@ export default function CategoriesScreen() {
                 <Text
                   style={[
                     styles.segmentTabText,
+                    activeTab === 'expense'
+                      ? styles.segmentTabTextActive
+                      : styles.segmentTabTextInactive,
                     {
                       color:
                         activeTab === 'expense'
                           ? themeColors.text
                           : themeColors.textMuted,
-                      fontWeight:
-                        activeTab === 'expense'
-                          ? typography.weights.bold
-                          : typography.weights.medium,
                     },
                   ]}
                 >
@@ -288,15 +289,14 @@ export default function CategoriesScreen() {
                 <Text
                   style={[
                     styles.segmentTabText,
+                    activeTab === 'income'
+                      ? styles.segmentTabTextActive
+                      : styles.segmentTabTextInactive,
                     {
                       color:
                         activeTab === 'income'
                           ? themeColors.text
                           : themeColors.textMuted,
-                      fontWeight:
-                        activeTab === 'income'
-                          ? typography.weights.bold
-                          : typography.weights.medium,
                     },
                   ]}
                 >
@@ -395,6 +395,7 @@ export default function CategoriesScreen() {
                     <Text
                       style={[
                         styles.gaugeMetaText,
+                        styles.gaugeMetaTextBold,
                         {
                           color:
                             summary.exceededCategoriesCount > 0
@@ -402,7 +403,6 @@ export default function CategoriesScreen() {
                               : summary.warningCategoriesCount > 0
                               ? themeColors.warning
                               : themeColors.textSecondary,
-                          fontWeight: typography.weights.bold,
                         },
                       ]}
                     >
@@ -509,7 +509,7 @@ export default function CategoriesScreen() {
               name="tag-outline"
               size={36}
               color={themeColors.textMuted}
-              style={{ opacity: 0.5 }}
+              style={styles.emptyIcon}
             />
             <Text style={[styles.emptyTitle, { color: themeColors.text }]}>
               {loading ? 'Loading categories...' : 'No categories found'}
@@ -630,6 +630,12 @@ const styles = StyleSheet.create({
     fontSize: 11,
     letterSpacing: 0.6,
   },
+  segmentTabTextActive: {
+    fontWeight: typography.weights.bold,
+  },
+  segmentTabTextInactive: {
+    fontWeight: typography.weights.medium,
+  },
   kpiCard: {
     borderWidth: 1,
     borderRadius: borderRadius.sm,
@@ -680,6 +686,9 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontVariant: ['tabular-nums'],
   },
+  gaugeMetaTextBold: {
+    fontWeight: typography.weights.bold,
+  },
   searchContainer: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -715,6 +724,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingVertical: 48,
     gap: spacing.xs,
+  },
+  emptyIcon: {
+    opacity: 0.5,
   },
   emptyTitle: {
     fontSize: 14,

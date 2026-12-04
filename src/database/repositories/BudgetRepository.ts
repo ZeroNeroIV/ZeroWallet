@@ -4,6 +4,7 @@ import type { Budget, BudgetInput, BudgetStatus, Category } from '../../types/mo
 import type { FieldMapping } from '../types';
 import { executeSql } from '../index';
 import { CategoryRepository } from './CategoryRepository';
+import { useAccountStore } from '../../store/accountStore';
 
 const FIELD_MAPPINGS: FieldMapping[] = [
   { field: 'accountId', column: 'account_id' },
@@ -28,6 +29,22 @@ export class BudgetRepository extends BaseRepository<Budget, BudgetInput> {
       createdAt: Number(row.created_at ?? row.createdAt) || Date.now(),
       updatedAt: Number(row.updated_at ?? row.updatedAt) || Date.now(),
     };
+  }
+
+  override async create(data: BudgetInput): Promise<Budget> {
+    const created = await super.create(data);
+    useAccountStore.getState().bumpDataRevision();
+    return created;
+  }
+
+  override async update(id: string, updates: Partial<Budget>): Promise<void> {
+    await super.update(id, updates);
+    useAccountStore.getState().bumpDataRevision();
+  }
+
+  override async delete(id: string): Promise<void> {
+    await super.delete(id);
+    useAccountStore.getState().bumpDataRevision();
   }
 
   async findByAccount(accountId: string): Promise<Budget[]> {
@@ -76,6 +93,7 @@ export class BudgetRepository extends BaseRepository<Budget, BudgetInput> {
       'DELETE FROM budgets WHERE account_id = ? AND category_id = ?',
       [accountId, categoryId]
     );
+    useAccountStore.getState().bumpDataRevision();
   }
 
   async getCategorySpending(
@@ -85,11 +103,12 @@ export class BudgetRepository extends BaseRepository<Budget, BudgetInput> {
     endDate: number
   ): Promise<number> {
     const rows = await executeSql<{ total: number }>(
-      `SELECT COALESCE(SUM(amount), 0) as total
+      `SELECT COALESCE(SUM(COALESCE(converted_amount, amount)), 0) as total
        FROM transactions
        WHERE account_id = ?
          AND category_id = ?
          AND type = 'expense'
+         AND (destination_wallet_id IS NULL OR destination_wallet_id = '')
          AND date >= ?
          AND date <= ?`,
       [accountId, categoryId, startDate, endDate]
@@ -102,7 +121,8 @@ export class BudgetRepository extends BaseRepository<Budget, BudgetInput> {
    */
   async getBudgetStatuses(
     accountId: string,
-    timestamp: number = Date.now()
+    timestamp: number = Date.now(),
+    userId?: string
   ): Promise<BudgetStatus[]> {
     const budgets = await this.findByAccount(accountId);
     if (budgets.length === 0) return [];
@@ -112,7 +132,10 @@ export class BudgetRepository extends BaseRepository<Budget, BudgetInput> {
     const endOfMonth = new Date(date.getFullYear(), date.getMonth() + 1, 0, 23, 59, 59, 999).getTime();
 
     const categoryRepo = new CategoryRepository();
-    const categories = await categoryRepo.findAll();
+    const categories =
+      userId && typeof categoryRepo.findByUser === 'function'
+        ? await categoryRepo.findByUser(userId)
+        : await categoryRepo.findAll();
     const categoryMap = new Map<string, Category>(categories.map((c) => [c.id, c]));
 
     const statuses: BudgetStatus[] = [];
@@ -152,6 +175,7 @@ export class BudgetRepository extends BaseRepository<Budget, BudgetInput> {
           ...budget,
           amount: effectiveBudget,
         },
+        baseAmount: budget.amount,
         category: categoryMap.get(budget.categoryId),
         spent,
         remaining,

@@ -16,6 +16,8 @@ import { BudgetRepository } from '../../database/repositories/BudgetRepository';
 import { CategoryRepository } from '../../database/repositories/CategoryRepository';
 import type { BudgetStatus, Category } from '../../types/models';
 import { useThemeColors } from '../../hooks/useThemeColors';
+import { useAuthStore } from '../../store/authStore';
+import { useAccountStore } from '../../store/accountStore';
 import { spacing, borderRadius } from '../../theme/spacing';
 import { typography } from '../../theme/typography';
 import { lightHaptic, mediumHaptic, heavyHaptic } from '../../services/haptics/hapticFeedback';
@@ -32,6 +34,8 @@ export const CategoryBudgetsCard: React.FC<CategoryBudgetsCardProps> = ({
   onBudgetChange,
 }) => {
   const themeColors = useThemeColors();
+  const currentUser = useAuthStore((s) => s.currentUser);
+  const dataRevision = useAccountStore((s) => s.dataRevision);
   const styles = useMemo(() => createStyles(themeColors), [themeColors]);
 
   const [loading, setLoading] = useState(true);
@@ -53,8 +57,8 @@ export const CategoryBudgetsCard: React.FC<CategoryBudgetsCardProps> = ({
       const catRepo = new CategoryRepository();
 
       const [statusList, catList] = await Promise.all([
-        budgetRepo.getBudgetStatuses(accountId),
-        catRepo.findAll(),
+        budgetRepo.getBudgetStatuses(accountId, Date.now(), currentUser?.id),
+        currentUser ? catRepo.findByUser(currentUser.id) : catRepo.findAll(),
       ]);
 
       setStatuses(statusList);
@@ -64,11 +68,11 @@ export const CategoryBudgetsCard: React.FC<CategoryBudgetsCardProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [accountId]);
+  }, [accountId, currentUser]);
 
   useEffect(() => {
     loadData();
-  }, [loadData]);
+  }, [loadData, dataRevision]);
 
   const openAdd = () => {
     lightHaptic();
@@ -83,7 +87,7 @@ export const CategoryBudgetsCard: React.FC<CategoryBudgetsCardProps> = ({
     lightHaptic();
     setEditingBudget(status);
     setSelectedCategoryId(status.budget.categoryId);
-    setAmountStr(status.budget.amount.toString());
+    setAmountStr((status.baseAmount ?? status.budget.amount).toString());
     setRollover(status.budget.rollover);
     setModalVisible(true);
   };
@@ -102,22 +106,16 @@ export const CategoryBudgetsCard: React.FC<CategoryBudgetsCardProps> = ({
     setSaving(true);
     try {
       const budgetRepo = new BudgetRepository();
-      if (editingBudget) {
-        await budgetRepo.update(editingBudget.budget.id, {
-          categoryId: selectedCategoryId,
-          amount,
-          rollover,
-          period: 'monthly',
-        });
-      } else {
-        await budgetRepo.create({
-          accountId,
-          categoryId: selectedCategoryId,
-          amount,
-          rollover,
-          period: 'monthly',
-        });
+      if (editingBudget && editingBudget.budget.categoryId !== selectedCategoryId) {
+        await budgetRepo.delete(editingBudget.budget.id);
       }
+      await budgetRepo.upsertBudget(
+        accountId,
+        selectedCategoryId,
+        amount,
+        rollover,
+        'monthly'
+      );
 
       mediumHaptic();
       setModalVisible(false);
@@ -308,7 +306,7 @@ export const CategoryBudgetsCard: React.FC<CategoryBudgetsCardProps> = ({
                     <Text
                       style={[
                         styles.catChipText,
-                        selected && { color: themeColors.primary, fontWeight: '700' },
+                        selected && [styles.catChipTextSelected, { color: themeColors.primary }],
                       ]}
                     >
                       {c.name}
@@ -581,6 +579,9 @@ const createStyles = (themeColors: ReturnType<typeof useThemeColors>) =>
       ...typography.caption,
       fontWeight: '600',
       color: themeColors.text,
+    },
+    catChipTextSelected: {
+      fontWeight: '700',
     },
     input: {
       ...typography.body,

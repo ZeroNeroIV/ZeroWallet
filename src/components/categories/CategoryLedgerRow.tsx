@@ -39,6 +39,7 @@ export const CategoryLedgerRow = memo(function CategoryLedgerRow({
 
   const isExpense = category.type === 'expense';
   const hasBudget = Boolean(budget && budget.amount > 0);
+  const budgetCap = item.effectiveBudget ?? budget?.amount ?? 0;
 
   // Hairline progress gauge color per Simplizum rules:
   // Neutral/theme accent under 80%, Amber at 80-99%, Crimson if exceeded
@@ -122,7 +123,7 @@ export const CategoryLedgerRow = memo(function CategoryLedgerRow({
                     {formatCurrency(spendingThisMonth, currency)}
                   </Text>
                   <Text style={[styles.budgetTotal, { color: themeColors.textMuted }]}>
-                    {' / '}{formatCurrency(budget!.amount, currency)}
+                    {' / '}{formatCurrency(budgetCap, currency)}
                   </Text>
                 </View>
                 <Text
@@ -138,7 +139,7 @@ export const CategoryLedgerRow = memo(function CategoryLedgerRow({
                   ]}
                 >
                   {isExceeded
-                    ? `+${formatCurrency(spendingThisMonth - budget!.amount, currency)} over`
+                    ? `+${formatCurrency(spendingThisMonth - budgetCap, currency)} over`
                     : `${formatCurrency(remaining, currency)} remaining`}
                 </Text>
               </View>

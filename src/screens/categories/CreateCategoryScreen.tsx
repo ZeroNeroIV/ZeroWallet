@@ -8,7 +8,7 @@
  * - Fast validation and haptic feedback
  */
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
@@ -37,6 +37,7 @@ import { getCurrencySymbol } from '../../utils/currencyFormatter';
 import { triggerHaptic } from '../../services/haptics/hapticFeedback';
 import { CategoryRepository } from '../../database/repositories/CategoryRepository';
 import { BudgetRepository } from '../../database/repositories/BudgetRepository';
+import { AccountRepository } from '../../database/repositories/AccountRepository';
 import { CategoryBudgetService } from '../../services/categoryBudgetService';
 import type { CategoryType } from '../../types/models';
 
@@ -120,7 +121,9 @@ export default function CreateCategoryScreen() {
   const themeColors = useThemeColors();
 
   const currentUser = useAuthStore((s) => s.currentUser);
-  const currentAccountId = useAuthStore((s) => s.currentAccountId) || useAccountStore((s) => s.currentAccountId);
+  const authAccountId = useAuthStore((s) => s.currentAccountId);
+  const storeAccountId = useAccountStore((s) => s.currentAccountId);
+  const currentAccountId = authAccountId || storeAccountId;
 
   const routeParams = route.params || {};
   const isEditMode = 'mode' in routeParams && routeParams.mode === 'edit';
@@ -138,19 +141,32 @@ export default function CreateCategoryScreen() {
   const [budgetAmount, setBudgetAmount] = useState('');
   const [rollover, setRollover] = useState(false);
   const [existingBudgetId, setExistingBudgetId] = useState<string | null>(null);
+  const [currency, setCurrency] = useState('USD');
 
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  const currencySymbol = useMemo(() => getCurrencySymbol('USD'), []);
+  const currencySymbol = useMemo(() => getCurrencySymbol(currency), [currency]);
 
   useEffect(() => {
-    if (isEditMode && categoryId) {
-      loadCategoryDetails(categoryId);
-    }
-  }, [isEditMode, categoryId]);
+    if (!currentAccountId) return;
+    let active = true;
+    new AccountRepository()
+      .findById(currentAccountId)
+      .then((acc) => {
+        if (active && acc?.currency) {
+          setCurrency(acc.currency);
+        }
+      })
+      .catch((err) => {
+        console.warn('[CreateCategoryScreen] Failed to load account currency:', err);
+      });
+    return () => {
+      active = false;
+    };
+  }, [currentAccountId]);
 
-  const loadCategoryDetails = async (id: string) => {
+  const loadCategoryDetails = useCallback(async (id: string) => {
     try {
       setLoading(true);
       const catRepo = new CategoryRepository();
@@ -178,15 +194,22 @@ export default function CreateCategoryScreen() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [currentAccountId]);
+
+  useEffect(() => {
+    if (isEditMode && categoryId) {
+      loadCategoryDetails(categoryId);
+    }
+  }, [isEditMode, categoryId, loadCategoryDetails]);
 
   const availableIcons = type === 'expense' ? EXPENSE_ICONS : INCOME_ICONS;
 
   const handleTypeChange = (newType: CategoryType) => {
     triggerHaptic('selection');
+    const nextIcons = newType === 'expense' ? EXPENSE_ICONS : INCOME_ICONS;
     setType(newType);
-    if (!availableIcons.includes(selectedIcon)) {
-      setSelectedIcon(newType === 'expense' ? EXPENSE_ICONS[0] : INCOME_ICONS[0]);
+    if (!nextIcons.includes(selectedIcon)) {
+      setSelectedIcon(nextIcons[0]);
     }
   };
 
@@ -299,7 +322,7 @@ export default function CreateCategoryScreen() {
 
         <TouchableOpacity
           onPress={handleSave}
-          disabled={saving}
+          disabled={saving || loading}
           style={[
             styles.saveHeaderButton,
             { backgroundColor: themeColors.text },
@@ -347,13 +370,12 @@ export default function CreateCategoryScreen() {
                 <Text
                   style={[
                     styles.segmentText,
+                    type === 'expense'
+                      ? styles.segmentTextActive
+                      : styles.segmentTextInactive,
                     {
                       color:
                         type === 'expense' ? themeColors.text : themeColors.textMuted,
-                      fontWeight:
-                        type === 'expense'
-                          ? typography.weights.bold
-                          : typography.weights.medium,
                     },
                   ]}
                 >
@@ -377,13 +399,12 @@ export default function CreateCategoryScreen() {
                 <Text
                   style={[
                     styles.segmentText,
+                    type === 'income'
+                      ? styles.segmentTextActive
+                      : styles.segmentTextInactive,
                     {
                       color:
                         type === 'income' ? themeColors.text : themeColors.textMuted,
-                      fontWeight:
-                        type === 'income'
-                          ? typography.weights.bold
-                          : typography.weights.medium,
                     },
                   ]}
                 >
@@ -557,7 +578,7 @@ export default function CreateCategoryScreen() {
                     style={[styles.budgetAmountInput, { color: themeColors.text }]}
                     placeholder="0.00"
                     placeholderTextColor={themeColors.textMuted}
-                    keyboardType="numeric"
+                    keyboardType="decimal-pad"
                     value={budgetAmount}
                     onChangeText={setBudgetAmount}
                   />
@@ -616,7 +637,7 @@ export default function CreateCategoryScreen() {
       <TouchableOpacity
         activeOpacity={0.8}
         onPress={handleSave}
-        disabled={saving}
+        disabled={saving || loading}
         style={[styles.floatingButton, { backgroundColor: themeColors.text }]}
       >
         <Text style={[styles.floatingButtonText, { color: themeColors.background }]}>
@@ -722,6 +743,12 @@ const styles = StyleSheet.create({
   segmentText: {
     fontSize: 11,
     letterSpacing: 0.5,
+  },
+  segmentTextActive: {
+    fontWeight: typography.weights.bold,
+  },
+  segmentTextInactive: {
+    fontWeight: typography.weights.medium,
   },
   textInput: {
     borderWidth: 1,

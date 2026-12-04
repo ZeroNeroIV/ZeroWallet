@@ -11,6 +11,7 @@ import { CategoryRepository } from '../database/repositories/CategoryRepository'
 import { BudgetRepository } from '../database/repositories/BudgetRepository';
 import { TransactionRepository } from '../database/repositories/TransactionRepository';
 import { AccountRepository } from '../database/repositories/AccountRepository';
+import { useAccountStore } from '../store/accountStore';
 import type { Category, CategoryType, Budget } from '../types/models';
 
 export interface CategoryWithBudget {
@@ -18,6 +19,8 @@ export interface CategoryWithBudget {
   spendingThisMonth: number;
   transactionCount: number;
   budget?: Budget;
+  effectiveBudget?: number;
+  rolloverAmount?: number;
   percentage: number;
   remaining: number;
   isWarning: boolean;
@@ -72,6 +75,8 @@ export class CategoryBudgetService {
     const month = targetDate.getMonth();
     const startDate = new Date(year, month, 1, 0, 0, 0, 0).getTime();
     const endDate = new Date(year, month + 1, 0, 23, 59, 59, 999).getTime();
+    const prevMonthStart = new Date(year, month - 1, 1, 0, 0, 0, 0).getTime();
+    const prevMonthEnd = new Date(year, month, 0, 23, 59, 59, 999).getTime();
 
     // 1. Fetch categories
     const allCategories = await this.categoryRepo.findByUser(userId);
@@ -135,14 +140,30 @@ export class CategoryBudgetService {
         let remaining = 0;
         let isWarning = false;
         let isExceeded = false;
+        let effectiveBudget = budget ? budget.amount : 0;
+        let rolloverAmount = 0;
 
         if (budget && budget.amount > 0) {
-          totalBudgeted += budget.amount;
+          if (budget.rollover && accountId) {
+            const prevSpent = await this.budgetRepo.getCategorySpending(
+              accountId,
+              cat.id,
+              prevMonthStart,
+              prevMonthEnd
+            );
+            const prevRollover = budget.amount - prevSpent;
+            if (prevRollover > 0) {
+              rolloverAmount = prevRollover;
+              effectiveBudget += prevRollover;
+            }
+          }
+
+          totalBudgeted += effectiveBudget;
           totalSpentOnBudgeted += spent;
           budgetedCategoriesCount++;
 
-          percentage = (spent / budget.amount) * 100;
-          remaining = Math.max(0, budget.amount - spent);
+          percentage = (spent / effectiveBudget) * 100;
+          remaining = Math.max(0, effectiveBudget - spent);
           isWarning = percentage >= 80 && percentage < 100;
           isExceeded = percentage >= 100;
 
@@ -155,6 +176,8 @@ export class CategoryBudgetService {
           spendingThisMonth: spent,
           transactionCount: txCount,
           budget,
+          effectiveBudget: budget ? effectiveBudget : undefined,
+          rolloverAmount: budget ? rolloverAmount : undefined,
           percentage,
           remaining,
           isWarning,
@@ -222,12 +245,30 @@ export class CategoryBudgetService {
   async saveCategoryAndBudget(
     input: CategoryBudgetSaveInput
   ): Promise<{ category: Category; budget?: Budget }> {
+    const trimmedName = input.name.trim();
+    if (!trimmedName) {
+      throw new Error('Category name is required');
+    }
+
+    const existingUserCats = await this.categoryRepo.findByUserAndType(
+      input.userId,
+      input.type
+    );
+    const duplicate = existingUserCats.find(
+      (c) =>
+        c.name.trim().toLowerCase() === trimmedName.toLowerCase() &&
+        c.id !== input.id
+    );
+    if (duplicate) {
+      throw new Error(`A ${input.type} category named "${trimmedName}" already exists`);
+    }
+
     let savedCategory: Category;
 
     if (input.id) {
       // Update existing category
       await this.categoryRepo.update(input.id, {
-        name: input.name.trim(),
+        name: trimmedName,
         icon: input.icon,
         color: input.color,
       });
@@ -238,7 +279,7 @@ export class CategoryBudgetService {
       // Create new category
       savedCategory = await this.categoryRepo.create({
         userId: input.userId,
-        name: input.name.trim(),
+        name: trimmedName,
         type: input.type,
         icon: input.icon,
         color: input.color,
@@ -263,6 +304,8 @@ export class CategoryBudgetService {
       }
     }
 
+    useAccountStore.getState().bumpDataRevision();
+
     return {
       category: savedCategory,
       budget: savedBudget,
@@ -272,10 +315,7 @@ export class CategoryBudgetService {
   /**
    * Deletes a category and its associated budget
    */
-  async deleteCategory(categoryId: string, accountId?: string): Promise<void> {
-    if (accountId) {
-      await this.budgetRepo.deleteByCategory(accountId, categoryId);
-    }
+  async deleteCategory(categoryId: string, _accountId?: string): Promise<void> {
     await this.categoryRepo.delete(categoryId);
   }
 
