@@ -22,6 +22,8 @@ import { RecurringRepository } from '../../database/repositories/RecurringReposi
 import { SubscriptionRepository } from '../../database/repositories/SubscriptionRepository';
 import { RecurringExpenseRepository } from '../../database/repositories/RecurringExpenseRepository';
 import { syncBalancesFromDatabase } from '../walletTransferService';
+import { calculateNextBillingDate } from '../backgroundTasks/subscriptionTask';
+import { calculateNextOccurrence } from '../backgroundTasks/recurringExpenseTask';
 import type {
   Transaction,
   RecurringTransaction,
@@ -30,6 +32,13 @@ import type {
   Category,
   VaultType,
 } from '../../types/models';
+
+function resolveVaultType(walletId?: string): VaultType {
+  if (walletId === 'main' || walletId === 'savings' || walletId === 'held') {
+    return walletId;
+  }
+  return 'main';
+}
 
 export type CalendarItemType = 'transaction' | 'recurring' | 'subscription';
 
@@ -236,7 +245,10 @@ export class CalendarService {
           return false;
         });
 
-        const isPaid = !!matchingTx || (rec.lastRunDate ? Math.abs(rec.lastRunDate - occMs) < 86400000 : false);
+        const isPaid =
+          !!matchingTx ||
+          (rec.lastRunDate ? Math.abs(rec.lastRunDate - occMs) < 86400000 : false) ||
+          (!!rec.lastRunDate && rec.nextRunDate > occMs + 86400000);
 
         const daysUntil = isDueToday
           ? 0
@@ -292,7 +304,17 @@ export class CalendarService {
       const isDueToday = occMs >= todayStartMs && occMs <= todayEndMs;
       const isUpcoming = occMs > todayEndMs || isDueToday;
 
-      const isPaid = sub.lastProcessed ? Math.abs(sub.lastProcessed - occMs) < 86400000 : false;
+      const matchingSubTx = txs.find((t) => {
+        const tDateKey = format(new Date(t.date), 'yyyy-MM-dd');
+        if (tDateKey !== dateKey) return false;
+        if (t.subscriptionId === sub.id) return true;
+        if (t.isRecurring && t.description?.toLowerCase().includes(sub.name.toLowerCase())) return true;
+        return false;
+      });
+      const isPaid =
+        !!matchingSubTx ||
+        (sub.lastProcessed ? Math.abs(sub.lastProcessed - occMs) < 86400000 : false) ||
+        (!!sub.lastProcessed && sub.nextProcessing > occMs + 86400000);
       const daysUntil = isDueToday
         ? 0
         : isPast
@@ -338,7 +360,17 @@ export class CalendarService {
         const isDueToday = occMs >= todayStartMs && occMs <= todayEndMs;
         const isUpcoming = occMs > todayEndMs || isDueToday;
 
-        const isPaid = rec.lastProcessed ? Math.abs(rec.lastProcessed - occMs) < 86400000 : false;
+        const matchingRecTx = txs.find((t) => {
+          const tDateKey = format(new Date(t.date), 'yyyy-MM-dd');
+          if (tDateKey !== dateKey) return false;
+          if (t.recurringExpenseId === rec.id) return true;
+          if (t.isRecurring && t.description?.toLowerCase().includes(rec.name.toLowerCase())) return true;
+          return false;
+        });
+        const isPaid =
+          !!matchingRecTx ||
+          (rec.lastProcessed ? Math.abs(rec.lastProcessed - occMs) < 86400000 : false) ||
+          (!!rec.lastProcessed && rec.nextOccurrence > occMs + 86400000);
         const daysUntil = isDueToday
           ? 0
           : isPast
@@ -488,10 +520,12 @@ export class CalendarService {
       } else if (item.type === 'recurring') {
         recurringItems.push(item);
         hasRecurring = true;
-        if (item.isUpcoming) {
+        const recType = item.recurring?.type;
+        const isExpenseCommitment = !recType || recType === 'expense';
+        if (item.isUpcoming && isExpenseCommitment) {
           totalUpcomingBills += item.amount;
           hasUpcoming = true;
-        } else if (!item.isPaid && (item.daysUntil ?? 0) < 0) {
+        } else if (!item.isPaid && isExpenseCommitment && (item.daysUntil ?? 0) < 0) {
           hasPastDue = true;
         }
       }
@@ -796,22 +830,45 @@ export class CalendarService {
   ): Promise<void> {
     const now = Date.now();
     const isIncome = item.recurring?.type === 'income';
+    const txType: 'income' | 'expense' = isIncome ? 'income' : 'expense';
+
+    let resolvedCategoryId =
+      item.category?.id ||
+      item.recurring?.categoryId ||
+      item.legacySubscription?.categoryId ||
+      item.legacyRecurringExpense?.categoryId ||
+      '';
+
+    if (!resolvedCategoryId) {
+      const account = await this.accRepo.findById(accountId);
+      const userId = account?.userId || '';
+      const fallbackCategory = await this.catRepo.ensureTransferCategory(userId, txType);
+      resolvedCategoryId = fallbackCategory.id;
+    }
 
     // 1. Record the transaction in database
     await this.txRepo.create({
       accountId,
-      type: isIncome ? 'income' : 'expense',
+      type: txType,
       amount: item.amount,
-      categoryId: item.category?.id || item.recurring?.categoryId || '',
+      categoryId: resolvedCategoryId,
       description: `${item.title} (Recurring Payment)`,
       date: now,
-      vaultType: (item.walletId || 'main') as VaultType,
+      vaultType: resolveVaultType(item.walletId),
       walletId: item.walletId || 'main',
       isRecurring: true,
+      subscriptionId:
+        item.recurring?.isSubscription
+          ? item.recurring.id
+          : item.legacySubscription?.id,
+      recurringExpenseId:
+        item.recurring && !item.recurring.isSubscription
+          ? item.recurring.id
+          : item.legacyRecurringExpense?.id,
       currency: accountCurrency,
     });
 
-    // 2. Advance the schedule in RecurringRepository if applicable
+    // 2. Advance the schedule and deactivate if past endDate
     if (item.recurring) {
       const nextDate = this.recurringRepo.calculateNextRunDate(
         item.recurring.nextRunDate,
@@ -819,18 +876,40 @@ export class CalendarService {
         item.recurring.frequencyInterval,
         item.recurring.billingDay
       );
+      const isPastEnd =
+        item.recurring.endDate != null && nextDate > item.recurring.endDate;
 
       await this.recurringRepo.update(item.recurring.id, {
         lastRunDate: now,
         nextRunDate: nextDate,
+        ...(isPastEnd ? { isActive: false } : {}),
       });
     } else if (item.legacySubscription) {
+      const nextProcessing = calculateNextBillingDate(
+        item.legacySubscription.billingDay,
+        new Date(item.date)
+      );
+      const isPastEnd =
+        item.legacySubscription.endDate != null &&
+        nextProcessing > item.legacySubscription.endDate;
       await this.subRepo.update(item.legacySubscription.id, {
         lastProcessed: now,
+        nextProcessing,
+        ...(isPastEnd ? { isActive: false } : {}),
       });
     } else if (item.legacyRecurringExpense) {
+      const nextOccurrence = calculateNextOccurrence(
+        item.legacyRecurringExpense.frequency,
+        item.legacyRecurringExpense.interval,
+        new Date(item.date)
+      );
+      const isPastEnd =
+        item.legacyRecurringExpense.endDate != null &&
+        nextOccurrence > item.legacyRecurringExpense.endDate;
       await this.recExpenseRepo.update(item.legacyRecurringExpense.id, {
         lastProcessed: now,
+        nextOccurrence,
+        ...(isPastEnd ? { isActive: false } : {}),
       });
     }
 

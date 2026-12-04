@@ -15,7 +15,7 @@ import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { StackNavigationProp } from '@react-navigation/stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
-import { format, addMonths, subMonths, isToday, isSameMonth } from 'date-fns';
+import { format, addMonths, subMonths, isSameMonth } from 'date-fns';
 import { useAuthStore } from '../../store/authStore';
 import { useAccountStore } from '../../store/accountStore';
 import { useUIStore } from '../../store/uiStore';
@@ -86,11 +86,11 @@ export const CalendarScreen: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [currentAccountId, currentUser, currentMonthDate, calendarService, dataRevision]);
+  }, [currentAccountId, currentUser, currentMonthDate, calendarService]);
 
   useEffect(() => {
     loadCalendarData();
-  }, [loadCalendarData]);
+  }, [loadCalendarData, dataRevision]);
 
   const handleRefresh = async () => {
     setRefreshing(true);

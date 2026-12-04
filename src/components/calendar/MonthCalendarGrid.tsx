@@ -1,6 +1,6 @@
 // Simplizum Month Calendar Grid — Crisp 7-Column Architectural Grid with Multi-Color Event Badges
 import React, { memo, useCallback } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, useWindowDimensions } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { useThemeColors } from '../../hooks/useThemeColors';
 import { triggerHaptic } from '../../services/haptics/hapticFeedback';
 import { borderRadius } from '../../theme/spacing';
@@ -17,7 +17,6 @@ interface MonthCalendarGridProps {
 export const MonthCalendarGrid: React.FC<MonthCalendarGridProps> = memo(
   ({ gridDays, selectedDateKey, onSelectDay }) => {
     const themeColors = useThemeColors();
-    const { width: screenWidth } = useWindowDimensions();
 
     const handleDayPress = useCallback(
       (day: DayCalendarData) => {
