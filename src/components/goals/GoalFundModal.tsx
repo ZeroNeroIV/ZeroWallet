@@ -7,7 +7,7 @@
  * - Immediate ledger logging and goal progress update
  */
 
-import React, { useState, useEffect, useMemo, memo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, memo } from 'react';
 import {
   View,
   Text,
@@ -62,14 +62,8 @@ export const GoalFundModal = memo(function GoalFundModal({
   const [selectedWalletId, setSelectedWalletId] = useState<string | undefined>(undefined);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  useEffect(() => {
-    if (visible && accountId) {
-      loadWallets();
-      setAmount('');
-    }
-  }, [visible, accountId]);
-
-  const loadWallets = async () => {
+  const loadWallets = useCallback(async () => {
+    if (!accountId) return;
     try {
       const walletRepo = new WalletRepository();
       const [walletList, derivedBalances] = await Promise.all([
@@ -82,12 +76,22 @@ export const GoalFundModal = memo(function GoalFundModal({
       }));
       setWallets(list);
       if (list.length > 0) {
-        setSelectedWalletId(list[0].id);
+        const defaultWallet = list.find((w) => w.isDefault) || list[0];
+        setSelectedWalletId(defaultWallet.id);
+      } else {
+        setSelectedWalletId(undefined);
       }
     } catch (err) {
       console.error('[GoalFundModal] Failed to load wallets:', err);
     }
-  };
+  }, [accountId]);
+
+  useEffect(() => {
+    if (visible && accountId) {
+      loadWallets();
+      setAmount('');
+    }
+  }, [visible, accountId, loadWallets]);
 
   if (!goal) return null;
 
@@ -98,7 +102,8 @@ export const GoalFundModal = memo(function GoalFundModal({
   const handleQuickAdd = (delta: number) => {
     triggerHaptic('impactLight');
     const cur = parseFloat(amount) || 0;
-    setAmount((cur + delta).toString());
+    const nextValue = Math.round((cur + delta) * 1000) / 1000;
+    setAmount(nextValue.toString());
   };
 
   const handleFillRemaining = () => {
@@ -234,7 +239,7 @@ export const GoalFundModal = memo(function GoalFundModal({
                   style={[styles.amountInput, { color: themeColors.text }]}
                   placeholder="0.00"
                   placeholderTextColor={themeColors.textMuted}
-                  keyboardType="numeric"
+                  keyboardType="decimal-pad"
                   value={amount}
                   onChangeText={setAmount}
                   autoFocus={true}
@@ -256,7 +261,7 @@ export const GoalFundModal = memo(function GoalFundModal({
                     onPress={() => handleQuickAdd(inc)}
                   >
                     <Text style={[styles.chipText, { color: themeColors.textSecondary }]}>
-                      +{currencySymbol}{inc}
+                      +{currencySymbol} {inc}
                     </Text>
                   </TouchableOpacity>
                 ))}
@@ -296,11 +301,11 @@ export const GoalFundModal = memo(function GoalFundModal({
                         key={w.id}
                         style={[
                           styles.walletRow,
+                          isSelected
+                            ? { backgroundColor: themeColors.surfaceElevated }
+                            : styles.walletRowUnselected,
                           {
                             borderColor: isSelected ? themeColors.text : themeColors.border,
-                            backgroundColor: isSelected
-                              ? themeColors.surfaceElevated
-                              : 'transparent',
                           },
                         ]}
                         onPress={() => {
@@ -494,6 +499,9 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.sm,
     borderWidth: 1,
     borderRadius: borderRadius.xs,
+  },
+  walletRowUnselected: {
+    backgroundColor: 'transparent',
   },
   walletLeft: {
     flexDirection: 'row',

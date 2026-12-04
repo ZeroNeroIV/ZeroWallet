@@ -26,14 +26,14 @@ export class DebtRepository extends BaseRepository<Debt, DebtInput> {
       accountId: row.account_id as string,
       type: row.type as Debt['type'],
       personName: row.person_name as string,
-      amount: row.amount as number,
-      amountPaid: row.amount_paid as number,
-      dueDate: row.due_date as number,
+      amount: Number(row.amount) || 0,
+      amountPaid: Number(row.amount_paid ?? 0) || 0,
+      dueDate: Number(row.due_date) || Date.now(),
       status: row.status as Debt['status'],
       description: (row.description as string) || '',
       categoryId: row.category_id as string | undefined,
-      createdAt: row.created_at as number,
-      updatedAt: row.updated_at as number,
+      createdAt: Number(row.created_at) || Date.now(),
+      updatedAt: Number(row.updated_at) || Date.now(),
     };
   }
 
@@ -48,7 +48,21 @@ export class DebtRepository extends BaseRepository<Debt, DebtInput> {
   }
 
   override async update(id: string, updates: Partial<Debt>): Promise<void> {
-    await super.update(id, updates);
+    const finalUpdates: Partial<Debt> = { ...updates };
+    if (
+      finalUpdates.status === undefined &&
+      (finalUpdates.amount !== undefined || finalUpdates.amountPaid !== undefined)
+    ) {
+      const existing = await this.findById(id);
+      if (existing) {
+        const nextAmount = finalUpdates.amount ?? existing.amount;
+        const nextPaid = Math.max(0, finalUpdates.amountPaid ?? existing.amountPaid);
+        finalUpdates.amountPaid = nextPaid;
+        finalUpdates.status =
+          nextPaid >= nextAmount ? 'paid' : nextPaid > 0 ? 'partial' : 'pending';
+      }
+    }
+    await super.update(id, finalUpdates);
     useAccountStore.getState().bumpDataRevision();
   }
 
@@ -79,9 +93,12 @@ export class DebtRepository extends BaseRepository<Debt, DebtInput> {
   }
 
   async recordPayment(id: string, paymentAmount: number): Promise<void> {
+    if (!Number.isFinite(paymentAmount) || paymentAmount <= 0) {
+      throw new Error('Payment amount must be greater than zero');
+    }
     const debt = await this.findById(id);
     if (!debt) throw new Error('Debt not found');
-    const newAmountPaid = debt.amountPaid + paymentAmount;
+    const newAmountPaid = Math.round((debt.amountPaid + paymentAmount) * 1000) / 1000;
     const newStatus = newAmountPaid >= debt.amount ? 'paid' : newAmountPaid > 0 ? 'partial' : 'pending';
     await this.queryScalar(
       'UPDATE debts SET amount_paid = ?, status = ?, updated_at = ? WHERE id = ?',
@@ -105,7 +122,7 @@ export class DebtRepository extends BaseRepository<Debt, DebtInput> {
       pending_count: number;
     }>(
       `SELECT
-        SUM(CASE WHEN status IN ('pending', 'partial') THEN amount - amount_paid ELSE 0 END) as total_outstanding,
+        SUM(CASE WHEN status IN ('pending', 'partial') THEN MAX(0, amount - amount_paid) ELSE 0 END) as total_outstanding,
         SUM(amount_paid) as total_paid,
         COUNT(CASE WHEN status IN ('pending', 'partial') THEN 1 END) as pending_count
        FROM debts WHERE account_id = ? AND type = 'lent'`,
@@ -118,7 +135,7 @@ export class DebtRepository extends BaseRepository<Debt, DebtInput> {
       pending_count: number;
     }>(
       `SELECT
-        SUM(CASE WHEN status IN ('pending', 'partial') THEN amount - amount_paid ELSE 0 END) as total_outstanding,
+        SUM(CASE WHEN status IN ('pending', 'partial') THEN MAX(0, amount - amount_paid) ELSE 0 END) as total_outstanding,
         SUM(amount_paid) as total_paid,
         COUNT(CASE WHEN status IN ('pending', 'partial') THEN 1 END) as pending_count
        FROM debts WHERE account_id = ? AND type = 'borrowed'`,

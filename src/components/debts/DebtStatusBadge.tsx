@@ -3,7 +3,6 @@ import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import type { DebtStatus } from '../../types/models';
-import { useThemeColors } from '../../hooks/useThemeColors';
 
 interface DebtStatusBadgeProps {
     status: DebtStatus;
@@ -16,8 +15,6 @@ export const DebtStatusBadge: React.FC<DebtStatusBadgeProps> = ({
     size = 'medium',
     isOverdue = false,
 }) => {
-    const themeColors = useThemeColors();
-
     const getBadgeConfig = () => {
         if (status === 'paid') {
             return {
@@ -72,7 +69,7 @@ export const DebtStatusBadge: React.FC<DebtStatusBadgeProps> = ({
             <Text
                 style={[
                     styles.label,
-                    { color: config.color, fontSize: sizeConfig.fontSize, marginLeft: 4 },
+                    { color: config.color, fontSize: sizeConfig.fontSize },
                 ]}>
                 {config.label}
             </Text>
@@ -89,5 +86,6 @@ const styles = StyleSheet.create({
     },
     label: {
         fontWeight: '600',
+        marginLeft: 4,
     },
 });

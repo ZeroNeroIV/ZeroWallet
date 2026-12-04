@@ -2,7 +2,7 @@
  * Purpose: Full-screen Simplizum Goal creation and editing screen.
  */
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
@@ -57,8 +57,9 @@ export default function CreateGoalScreen() {
   const route = useRoute<ScreenRouteProp>();
   const themeColors = useThemeColors();
 
-  const currentUser = useAuthStore((s) => s.currentUser);
-  const currentAccountId = useAuthStore((s) => s.currentAccountId) || useAccountStore((s) => s.currentAccountId);
+  const authAccountId = useAuthStore((s) => s.currentAccountId);
+  const storeAccountId = useAccountStore((s) => s.currentAccountId);
+  const currentAccountId = authAccountId || storeAccountId;
 
   const routeParams = (route.params as any) || {};
   const goalId = routeParams.goalId;
@@ -73,14 +74,7 @@ export default function CreateGoalScreen() {
 
   const currencySymbol = useMemo(() => getCurrencySymbol(currency), [currency]);
 
-  useEffect(() => {
-    loadAccountCurrency();
-    if (goalId) {
-      loadGoal(goalId);
-    }
-  }, [goalId]);
-
-  const loadAccountCurrency = async () => {
+  const loadAccountCurrency = useCallback(async () => {
     if (!currentAccountId) return;
     try {
       const accRepo = new AccountRepository();
@@ -89,9 +83,9 @@ export default function CreateGoalScreen() {
     } catch (err) {
       console.warn('[CreateGoal] Could not load account currency:', err);
     }
-  };
+  }, [currentAccountId]);
 
-  const loadGoal = async (id: string) => {
+  const loadGoal = useCallback(async (id: string) => {
     try {
       const goalRepo = new GoalRepository();
       const g = await goalRepo.findById(id);
@@ -104,7 +98,14 @@ export default function CreateGoalScreen() {
     } catch (err) {
       console.error('[CreateGoal] Failed to load goal:', err);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    loadAccountCurrency();
+    if (goalId) {
+      loadGoal(goalId);
+    }
+  }, [goalId, loadAccountCurrency, loadGoal]);
 
   const handleSave = async () => {
     if (!currentAccountId) return;
@@ -262,7 +263,7 @@ export default function CreateGoalScreen() {
               style={[styles.amountInput, { color: themeColors.text }]}
               placeholder="0.00"
               placeholderTextColor={themeColors.textMuted}
-              keyboardType="numeric"
+              keyboardType="decimal-pad"
               value={targetAmount}
               onChangeText={setTargetAmount}
             />
@@ -282,11 +283,11 @@ export default function CreateGoalScreen() {
                   key={ic}
                   style={[
                     styles.iconItem,
+                    isSelected
+                      ? { backgroundColor: themeColors.surfaceElevated }
+                      : styles.iconItemUnselected,
                     {
                       borderColor: isSelected ? themeColors.text : themeColors.borderSubtle,
-                      backgroundColor: isSelected
-                        ? themeColors.surfaceElevated
-                        : 'transparent',
                     },
                   ]}
                   onPress={() => {
@@ -314,10 +315,9 @@ export default function CreateGoalScreen() {
                   key={c}
                   style={[
                     styles.colorSwatch,
-                    {
-                      backgroundColor: c,
-                      borderColor: isSelected ? themeColors.text : 'transparent',
-                    },
+                    !isSelected && styles.colorSwatchUnselected,
+                    { backgroundColor: c },
+                    isSelected && { borderColor: themeColors.text },
                   ]}
                   onPress={() => {
                     triggerHaptic('selection');
@@ -463,6 +463,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
+  iconItemUnselected: {
+    backgroundColor: 'transparent',
+  },
   emojiText: {
     fontSize: 18,
   },
@@ -478,6 +481,9 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  colorSwatchUnselected: {
+    borderColor: 'transparent',
   },
   deleteButton: {
     flexDirection: 'row',

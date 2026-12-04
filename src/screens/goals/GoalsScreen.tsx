@@ -18,7 +18,6 @@ import {
   RefreshControl,
   SafeAreaView,
   StatusBar,
-  Alert,
 } from 'react-native';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import type { StackNavigationProp } from '@react-navigation/stack';
@@ -49,7 +48,10 @@ export default function GoalsScreen() {
   const themeColors = useThemeColors();
 
   const currentUser = useAuthStore((s) => s.currentUser);
-  const currentAccountId = useAuthStore((s) => s.currentAccountId) || useAccountStore((s) => s.currentAccountId);
+  const authAccountId = useAuthStore((s) => s.currentAccountId);
+  const storeAccountId = useAccountStore((s) => s.currentAccountId);
+  const currentAccountId = authAccountId || storeAccountId;
+  const dataRevision = useAccountStore((s) => s.dataRevision);
   const isBalanceHidden = useUIStore((s) => s.isBalanceHidden);
   const toggleBalanceHidden = useUIStore((s) => s.toggleBalanceHidden);
 
@@ -92,7 +94,7 @@ export default function GoalsScreen() {
 
   useEffect(() => {
     loadData();
-  }, [loadData]);
+  }, [loadData, dataRevision]);
 
   useFocusEffect(
     useCallback(() => {
@@ -397,7 +399,7 @@ export default function GoalsScreen() {
               name="flag-outline"
               size={36}
               color={themeColors.textMuted}
-              style={{ opacity: 0.5 }}
+              style={styles.emptyIcon}
             />
             <Text style={[styles.emptyTitle, { color: themeColors.text }]}>
               {loading
@@ -591,6 +593,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingVertical: 48,
     gap: spacing.xs,
+  },
+  emptyIcon: {
+    opacity: 0.5,
   },
   emptyTitle: {
     fontSize: 14,

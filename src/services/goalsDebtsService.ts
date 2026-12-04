@@ -12,7 +12,14 @@ import { DebtRepository } from '../database/repositories/DebtRepository';
 import { TransactionRepository } from '../database/repositories/TransactionRepository';
 import { CategoryRepository } from '../database/repositories/CategoryRepository';
 import { AccountRepository } from '../database/repositories/AccountRepository';
-import type { Goal, Debt, DebtStats, TransactionInput } from '../types/models';
+import type { Goal, Debt, TransactionInput, VaultType } from '../types/models';
+
+function resolveVaultType(walletId?: string): VaultType {
+  if (walletId === 'main' || walletId === 'savings' || walletId === 'held') {
+    return walletId;
+  }
+  return 'main';
+}
 
 export interface GoalsSummary {
   totalTarget: number;
@@ -58,23 +65,23 @@ export class GoalsDebtsService {
 
     let totalTarget = 0;
     let totalSaved = 0;
+    let targetedSaved = 0;
 
     for (const g of goals) {
       if (g.isCompleted) {
         completedGoals.push(g);
       } else {
         activeGoals.push(g);
+        totalSaved += g.currentAmount;
         if (g.targetAmount && g.targetAmount > 0) {
           totalTarget += g.targetAmount;
-          totalSaved += Math.min(g.currentAmount, g.targetAmount);
-        } else {
-          totalSaved += g.currentAmount;
+          targetedSaved += Math.min(g.currentAmount, g.targetAmount);
         }
       }
     }
 
-    const totalRemaining = Math.max(0, totalTarget - totalSaved);
-    const overallPercentage = totalTarget > 0 ? (totalSaved / totalTarget) * 100 : 0;
+    const totalRemaining = Math.max(0, Math.round((totalTarget - targetedSaved) * 1000) / 1000);
+    const overallPercentage = totalTarget > 0 ? (targetedSaved / totalTarget) * 100 : 0;
 
     const summary: GoalsSummary = {
       totalTarget,
@@ -103,19 +110,17 @@ export class GoalsDebtsService {
     amount: number;
     userId: string;
   }): Promise<{ goal: Goal; isReached: boolean }> {
+    if (!Number.isFinite(params.amount) || params.amount <= 0) {
+      throw new Error('Contribution amount must be greater than zero');
+    }
+
     const goal = await this.goalRepo.findById(params.goalId);
     if (!goal) throw new Error('Goal not found');
 
-    const newAmount = goal.currentAmount + params.amount;
+    const newAmount = Math.round((goal.currentAmount + params.amount) * 1000) / 1000;
     const isReached = Boolean(goal.targetAmount && newAmount >= goal.targetAmount);
 
-    // 1. Update goal progress
-    await this.goalRepo.updateProgress(goal.id, newAmount);
-    if (isReached && !goal.isCompleted) {
-      await this.goalRepo.markCompleted(goal.id);
-    }
-
-    // 2. If a wallet was selected, record the outflow transaction in the ledger
+    // 1. If a wallet was selected, record the outflow transaction in the ledger first
     if (params.walletId) {
       const account = await this.accountRepo.findById(params.accountId);
       const transferCategory = await this.categoryRepo.ensureTransferCategory(
@@ -131,10 +136,16 @@ export class GoalsDebtsService {
         categoryId: transferCategory.id,
         date: Date.now(),
         description: `Funded Goal: ${goal.name}`,
-        vaultType: (params.walletId as TransactionInput['vaultType']) || 'main',
+        vaultType: resolveVaultType(params.walletId),
         currency: account?.currency || 'USD',
       };
       await this.txRepo.create(txInput);
+    }
+
+    // 2. Update goal progress
+    await this.goalRepo.updateProgress(goal.id, newAmount);
+    if (isReached && !goal.isCompleted) {
+      await this.goalRepo.markCompleted(goal.id);
     }
 
     const updated = await this.goalRepo.findById(goal.id);
@@ -199,13 +210,14 @@ export class GoalsDebtsService {
     amount: number;
     userId: string;
   }): Promise<Debt> {
+    if (!Number.isFinite(params.amount) || params.amount <= 0) {
+      throw new Error('Payment amount must be greater than zero');
+    }
+
     const debt = await this.debtRepo.findById(params.debtId);
     if (!debt) throw new Error('Debt not found');
 
-    // 1. Record payment in debts repository
-    await this.debtRepo.recordPayment(debt.id, params.amount);
-
-    // 2. If wallet is specified, log transaction to maintain derived ledger balance
+    // 1. If wallet is specified, log transaction first to maintain derived ledger balance
     if (params.walletId) {
       const account = await this.accountRepo.findById(params.accountId);
       const isBorrowed = debt.type === 'borrowed';
@@ -226,11 +238,14 @@ export class GoalsDebtsService {
         description: isBorrowed
           ? `Repaid loan from ${debt.personName}`
           : `Received debt repayment from ${debt.personName}`,
-        vaultType: (params.walletId as TransactionInput['vaultType']) || 'main',
+        vaultType: resolveVaultType(params.walletId),
         currency: account?.currency || 'USD',
       };
       await this.txRepo.create(txInput);
     }
+
+    // 2. Record payment in debts repository
+    await this.debtRepo.recordPayment(debt.id, params.amount);
 
     const updated = await this.debtRepo.findById(debt.id);
     return updated!;

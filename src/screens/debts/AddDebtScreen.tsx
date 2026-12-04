@@ -2,7 +2,7 @@
  * Purpose: Full-screen Simplizum Add/Edit Debt Screen.
  */
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
@@ -30,18 +30,27 @@ import { getCurrencySymbol } from '../../utils/currencyFormatter';
 import { triggerHaptic } from '../../services/haptics/hapticFeedback';
 import { DebtRepository } from '../../database/repositories/DebtRepository';
 import { AccountRepository } from '../../database/repositories/AccountRepository';
+import { DatePicker } from '../../components/forms/DatePicker';
 import type { DebtType } from '../../types/models';
 
 type NavigationProp = StackNavigationProp<MainStackParamList, 'AddDebt'>;
 type ScreenRouteProp = RouteProp<MainStackParamList, 'AddDebt'>;
+
+function buildDefaultDueDate(days = 30): Date {
+  const date = new Date();
+  date.setDate(date.getDate() + days);
+  date.setHours(23, 59, 59, 999);
+  return date;
+}
 
 export default function AddDebtScreen() {
   const navigation = useNavigation<NavigationProp>();
   const route = useRoute<ScreenRouteProp>();
   const themeColors = useThemeColors();
 
-  const currentUser = useAuthStore((s) => s.currentUser);
-  const currentAccountId = useAuthStore((s) => s.currentAccountId) || useAccountStore((s) => s.currentAccountId);
+  const authAccountId = useAuthStore((s) => s.currentAccountId);
+  const storeAccountId = useAccountStore((s) => s.currentAccountId);
+  const currentAccountId = authAccountId || storeAccountId;
 
   const routeParams = (route.params as any) || {};
   const debtId = routeParams.debtId;
@@ -52,20 +61,13 @@ export default function AddDebtScreen() {
   const [personName, setPersonName] = useState('');
   const [amount, setAmount] = useState('');
   const [description, setDescription] = useState('');
-  const [dueDaysOffset, setDueDaysOffset] = useState<number>(30); // default 30 days
+  const [dueDate, setDueDate] = useState<Date>(() => buildDefaultDueDate(30));
   const [currency, setCurrency] = useState('USD');
   const [saving, setSaving] = useState(false);
 
   const currencySymbol = useMemo(() => getCurrencySymbol(currency), [currency]);
 
-  useEffect(() => {
-    loadAccountCurrency();
-    if (debtId) {
-      loadDebt(debtId);
-    }
-  }, [debtId]);
-
-  const loadAccountCurrency = async () => {
+  const loadAccountCurrency = useCallback(async () => {
     if (!currentAccountId) return;
     try {
       const accRepo = new AccountRepository();
@@ -74,9 +76,9 @@ export default function AddDebtScreen() {
     } catch (err) {
       console.warn('[AddDebt] Could not load currency:', err);
     }
-  };
+  }, [currentAccountId]);
 
-  const loadDebt = async (id: string) => {
+  const loadDebt = useCallback(async (id: string) => {
     try {
       const debtRepo = new DebtRepository();
       const d = await debtRepo.findById(id);
@@ -86,13 +88,32 @@ export default function AddDebtScreen() {
         setAmount(d.amount.toString());
         setDescription(d.description || '');
         if (d.dueDate) {
-          const diffDays = Math.round((d.dueDate - Date.now()) / (1000 * 60 * 60 * 24));
-          setDueDaysOffset(diffDays > 0 ? diffDays : 0);
+          setDueDate(new Date(d.dueDate));
         }
       }
     } catch (err) {
       console.error('[AddDebt] Failed to load debt:', err);
     }
+  }, []);
+
+  useEffect(() => {
+    loadAccountCurrency();
+    if (debtId) {
+      loadDebt(debtId);
+    }
+  }, [debtId, loadAccountCurrency, loadDebt]);
+
+  const selectedDaysDiff = useMemo(() => {
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    const dueStart = new Date(dueDate);
+    dueStart.setHours(0, 0, 0, 0);
+    return Math.round((dueStart.getTime() - todayStart.getTime()) / (1000 * 60 * 60 * 24));
+  }, [dueDate]);
+
+  const applyHorizonDays = (days: number) => {
+    triggerHaptic('selection');
+    setDueDate(buildDefaultDueDate(days));
   };
 
   const handleSave = async () => {
@@ -108,7 +129,7 @@ export default function AddDebtScreen() {
       return;
     }
 
-    const dueDateTimestamp = Date.now() + dueDaysOffset * 24 * 60 * 60 * 1000;
+    const dueDateTimestamp = dueDate.getTime();
 
     try {
       setSaving(true);
@@ -244,13 +265,12 @@ export default function AddDebtScreen() {
               <Text
                 style={[
                   styles.segmentText,
+                  type === 'borrowed'
+                    ? styles.segmentTextActive
+                    : styles.segmentTextInactive,
                   {
                     color:
                       type === 'borrowed' ? themeColors.text : themeColors.textMuted,
-                    fontWeight:
-                      type === 'borrowed'
-                        ? typography.weights.bold
-                        : typography.weights.medium,
                   },
                 ]}
               >
@@ -277,13 +297,12 @@ export default function AddDebtScreen() {
               <Text
                 style={[
                   styles.segmentText,
+                  type === 'lent'
+                    ? styles.segmentTextActive
+                    : styles.segmentTextInactive,
                   {
                     color:
                       type === 'lent' ? themeColors.text : themeColors.textMuted,
-                    fontWeight:
-                      type === 'lent'
-                        ? typography.weights.bold
-                        : typography.weights.medium,
                   },
                 ]}
               >
@@ -336,18 +355,25 @@ export default function AddDebtScreen() {
               style={[styles.amountInput, { color: themeColors.text }]}
               placeholder="0.00"
               placeholderTextColor={themeColors.textMuted}
-              keyboardType="numeric"
+              keyboardType="decimal-pad"
               value={amount}
               onChangeText={setAmount}
             />
           </View>
         </View>
 
-        {/* Due Date Offset Chips */}
+        {/* Exact Due Date Picker + Quick Horizon Chips */}
         <View style={styles.sectionBlock}>
-          <Text style={[styles.inputLabel, { color: themeColors.textSecondary }]}>
-            DUE DATE HORIZON
-          </Text>
+          <DatePicker
+            label="DUE DATE"
+            value={dueDate}
+            onChange={(date) => {
+              if (date) {
+                setDueDate(date);
+              }
+            }}
+            clearable={false}
+          />
           <View style={styles.chipsRow}>
             {[
               { label: '7 DAYS', days: 7 },
@@ -356,32 +382,27 @@ export default function AddDebtScreen() {
               { label: '60 DAYS', days: 60 },
               { label: '90 DAYS', days: 90 },
             ].map((chip) => {
-              const isSelected = dueDaysOffset === chip.days;
+              const isSelected = selectedDaysDiff === chip.days;
               return (
                 <TouchableOpacity
                   key={chip.days}
                   style={[
                     styles.chipItem,
+                    isSelected
+                      ? { backgroundColor: themeColors.surfaceElevated }
+                      : styles.chipItemUnselected,
                     {
                       borderColor: isSelected ? themeColors.text : themeColors.borderSubtle,
-                      backgroundColor: isSelected
-                        ? themeColors.surfaceElevated
-                        : 'transparent',
                     },
                   ]}
-                  onPress={() => {
-                    triggerHaptic('selection');
-                    setDueDaysOffset(chip.days);
-                  }}
+                  onPress={() => applyHorizonDays(chip.days)}
                 >
                   <Text
                     style={[
                       styles.chipText,
+                      isSelected ? styles.chipTextSelected : styles.chipTextUnselected,
                       {
                         color: isSelected ? themeColors.text : themeColors.textSecondary,
-                        fontWeight: isSelected
-                          ? typography.weights.bold
-                          : typography.weights.medium,
                       },
                     ]}
                   >
@@ -528,6 +549,12 @@ const styles = StyleSheet.create({
     fontSize: 10,
     letterSpacing: 0.5,
   },
+  segmentTextActive: {
+    fontWeight: typography.weights.bold,
+  },
+  segmentTextInactive: {
+    fontWeight: typography.weights.medium,
+  },
   textInput: {
     borderWidth: 1,
     borderRadius: borderRadius.xs,
@@ -565,9 +592,18 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: borderRadius.xs,
   },
+  chipItemUnselected: {
+    backgroundColor: 'transparent',
+  },
   chipText: {
     fontSize: 10,
     letterSpacing: 0.5,
+  },
+  chipTextSelected: {
+    fontWeight: typography.weights.bold,
+  },
+  chipTextUnselected: {
+    fontWeight: typography.weights.medium,
   },
   notesInput: {
     borderWidth: 1,

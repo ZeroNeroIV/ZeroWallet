@@ -2,7 +2,7 @@
  * Purpose: Goal Completion Celebratory Modal for Simplizum redesign.
  */
 
-import React, { useMemo } from 'react';
+import React from 'react';
 import {
   View,
   Text,

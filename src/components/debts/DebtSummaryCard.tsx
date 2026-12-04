@@ -4,7 +4,6 @@ import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import LinearGradient from 'react-native-linear-gradient';
 import type { DebtStats } from '../../types/models';
-import { useThemeColors } from '../../hooks/useThemeColors';
 
 interface DebtSummaryCardProps {
     stats: DebtStats;
@@ -12,7 +11,6 @@ interface DebtSummaryCardProps {
 }
 
 export const DebtSummaryCard: React.FC<DebtSummaryCardProps> = ({ stats, onPress }) => {
-    const themeColors = useThemeColors();
 
     const hasDebts =
         stats.totalLent > 0 ||

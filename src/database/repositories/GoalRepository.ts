@@ -25,15 +25,21 @@ export class GoalRepository extends BaseRepository<Goal, GoalInput> {
       id: row.id as string,
       accountId: row.account_id as string,
       name: row.name as string,
-      targetAmount: row.target_amount as number | null,
-      currentAmount: row.current_amount as number,
+      targetAmount:
+        row.target_amount !== null && row.target_amount !== undefined
+          ? Number(row.target_amount)
+          : null,
+      currentAmount: Number(row.current_amount ?? 0) || 0,
       fundingSource: row.funding_source as Goal['fundingSource'],
       icon: row.icon as string,
       color: row.color as string,
       isCompleted: (row.is_completed as number) === 1,
-      completedAt: row.completed_at as number | null,
-      createdAt: row.created_at as number,
-      updatedAt: row.updated_at as number,
+      completedAt:
+        row.completed_at !== null && row.completed_at !== undefined
+          ? Number(row.completed_at)
+          : null,
+      createdAt: Number(row.created_at) || Date.now(),
+      updatedAt: Number(row.updated_at) || Date.now(),
     };
   }
 
@@ -44,7 +50,36 @@ export class GoalRepository extends BaseRepository<Goal, GoalInput> {
   }
 
   override async update(id: string, updates: Partial<Goal>): Promise<void> {
-    await super.update(id, updates);
+    const finalUpdates: Partial<Goal> = { ...updates };
+    if (finalUpdates.currentAmount !== undefined) {
+      finalUpdates.currentAmount = Math.max(0, Math.round(finalUpdates.currentAmount * 1000) / 1000);
+    }
+
+    if (
+      finalUpdates.isCompleted === undefined &&
+      (finalUpdates.currentAmount !== undefined || finalUpdates.targetAmount !== undefined)
+    ) {
+      const existing = await this.findById(id);
+      if (existing) {
+        const nextCurrent = finalUpdates.currentAmount ?? existing.currentAmount;
+        const nextTarget =
+          finalUpdates.targetAmount !== undefined ? finalUpdates.targetAmount : existing.targetAmount;
+        if (nextTarget !== null && nextTarget > 0) {
+          if (nextCurrent >= nextTarget && !existing.isCompleted) {
+            finalUpdates.isCompleted = true;
+            finalUpdates.completedAt = finalUpdates.completedAt ?? Date.now();
+          } else if (nextCurrent < nextTarget && existing.isCompleted) {
+            finalUpdates.isCompleted = false;
+            finalUpdates.completedAt = null;
+          }
+        } else if (existing.isCompleted) {
+          finalUpdates.isCompleted = false;
+          finalUpdates.completedAt = null;
+        }
+      }
+    }
+
+    await super.update(id, finalUpdates);
     useAccountStore.getState().bumpDataRevision();
   }
 
@@ -68,9 +103,10 @@ export class GoalRepository extends BaseRepository<Goal, GoalInput> {
   }
 
   async updateProgress(id: string, currentAmount: number): Promise<void> {
+    const safeAmount = Math.max(0, Math.round(currentAmount * 1000) / 1000);
     await this.queryScalar(
       'UPDATE goals SET current_amount = ?, updated_at = ? WHERE id = ?',
-      [currentAmount, Date.now(), id],
+      [safeAmount, Date.now(), id],
     );
     useAccountStore.getState().bumpDataRevision();
   }

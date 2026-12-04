@@ -7,7 +7,7 @@
  * - Derived ledger transaction recording
  */
 
-import React, { useState, useEffect, useMemo, memo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, memo } from 'react';
 import {
   View,
   Text,
@@ -62,14 +62,8 @@ export const DebtPaymentModal = memo(function DebtPaymentModal({
   const [selectedWalletId, setSelectedWalletId] = useState<string | undefined>(undefined);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  useEffect(() => {
-    if (visible && accountId) {
-      loadWallets();
-      setPaymentAmount('');
-    }
-  }, [visible, accountId]);
-
-  const loadWallets = async () => {
+  const loadWallets = useCallback(async () => {
+    if (!accountId) return;
     try {
       const walletRepo = new WalletRepository();
       const [walletList, derivedBalances] = await Promise.all([
@@ -82,12 +76,22 @@ export const DebtPaymentModal = memo(function DebtPaymentModal({
       }));
       setWallets(list);
       if (list.length > 0) {
-        setSelectedWalletId(list[0].id);
+        const defaultWallet = list.find((w) => w.isDefault) || list[0];
+        setSelectedWalletId(defaultWallet.id);
+      } else {
+        setSelectedWalletId(undefined);
       }
     } catch (err) {
       console.error('[DebtPaymentModal] Failed to load wallets:', err);
     }
-  };
+  }, [accountId]);
+
+  useEffect(() => {
+    if (visible && accountId) {
+      loadWallets();
+      setPaymentAmount('');
+    }
+  }, [visible, accountId, loadWallets]);
 
   if (!debt) return null;
 
@@ -99,7 +103,8 @@ export const DebtPaymentModal = memo(function DebtPaymentModal({
   const handleQuickAdd = (delta: number) => {
     triggerHaptic('impactLight');
     const cur = parseFloat(paymentAmount) || 0;
-    setPaymentAmount((cur + delta).toString());
+    const nextValue = Math.round((cur + delta) * 1000) / 1000;
+    setPaymentAmount(nextValue.toString());
   };
 
   const handleFullPayoff = () => {
@@ -266,7 +271,7 @@ export const DebtPaymentModal = memo(function DebtPaymentModal({
                   style={[styles.amountInput, { color: themeColors.text }]}
                   placeholder="0.00"
                   placeholderTextColor={themeColors.textMuted}
-                  keyboardType="numeric"
+                  keyboardType="decimal-pad"
                   value={paymentAmount}
                   onChangeText={setPaymentAmount}
                   autoFocus={true}
@@ -288,7 +293,7 @@ export const DebtPaymentModal = memo(function DebtPaymentModal({
                     onPress={() => handleQuickAdd(inc)}
                   >
                     <Text style={[styles.chipText, { color: themeColors.textSecondary }]}>
-                      +{currencySymbol}{inc}
+                      +{currencySymbol} {inc}
                     </Text>
                   </TouchableOpacity>
                 ))}
@@ -326,11 +331,11 @@ export const DebtPaymentModal = memo(function DebtPaymentModal({
                         key={w.id}
                         style={[
                           styles.walletRow,
+                          isSelected
+                            ? { backgroundColor: themeColors.surfaceElevated }
+                            : styles.walletRowUnselected,
                           {
                             borderColor: isSelected ? themeColors.text : themeColors.border,
-                            backgroundColor: isSelected
-                              ? themeColors.surfaceElevated
-                              : 'transparent',
                           },
                         ]}
                         onPress={() => {
@@ -524,6 +529,9 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.sm,
     borderWidth: 1,
     borderRadius: borderRadius.xs,
+  },
+  walletRowUnselected: {
+    backgroundColor: 'transparent',
   },
   walletLeft: {
     flexDirection: 'row',

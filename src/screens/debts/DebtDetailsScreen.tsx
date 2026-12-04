@@ -21,6 +21,7 @@ import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 
 import { useThemeColors } from '../../hooks/useThemeColors';
 import { useAuthStore } from '../../store/authStore';
+import { useAccountStore } from '../../store/accountStore';
 import { spacing, borderRadius } from '../../theme/spacing';
 import { typography } from '../../theme/typography';
 import { formatCurrency } from '../../utils/currencyFormatter';
@@ -40,18 +41,17 @@ export default function DebtDetailsScreen() {
   const themeColors = useThemeColors();
 
   const currentUser = useAuthStore((s) => s.currentUser);
+  const dataRevision = useAccountStore((s) => s.dataRevision);
   const debtId = route.params.debtId;
 
   const [debt, setDebt] = useState<Debt | null>(null);
   const [currency, setCurrency] = useState('USD');
-  const [loading, setLoading] = useState(true);
   const [paymentModalVisible, setPaymentModalVisible] = useState(false);
 
   const service = useMemo(() => new GoalsDebtsService(), []);
 
   const loadDebt = useCallback(async () => {
     try {
-      setLoading(true);
       const debtRepo = new DebtRepository();
       const d = await debtRepo.findById(debtId);
       if (d) {
@@ -65,14 +65,12 @@ export default function DebtDetailsScreen() {
       }
     } catch (err) {
       console.error('[DebtDetails] Failed to load debt:', err);
-    } finally {
-      setLoading(false);
     }
   }, [debtId, navigation]);
 
   useEffect(() => {
     loadDebt();
-  }, [loadDebt]);
+  }, [loadDebt, dataRevision]);
 
   useFocusEffect(
     useCallback(() => {

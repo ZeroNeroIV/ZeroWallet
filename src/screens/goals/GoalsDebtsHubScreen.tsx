@@ -31,8 +31,7 @@ import { useThemeColors } from '../../hooks/useThemeColors';
 import { useAuthStore } from '../../store/authStore';
 import { useAccountStore } from '../../store/accountStore';
 import { useUIStore } from '../../store/uiStore';
-import { spacing, borderRadius } from '../../theme/spacing';
-import { typography } from '../../theme/typography';
+import { borderRadius } from '../../theme/spacing';
 import { formatCurrency } from '../../utils/currencyFormatter';
 import { triggerHaptic } from '../../services/haptics/hapticFeedback';
 import {
@@ -61,8 +60,9 @@ export const GoalsDebtsHubScreen: React.FC = () => {
   const themeColors = useThemeColors();
 
   const currentUser = useAuthStore((s) => s.currentUser);
-  const currentAccountId =
-    useAuthStore((s) => s.currentAccountId) || useAccountStore((s) => s.currentAccountId);
+  const authAccountId = useAuthStore((s) => s.currentAccountId);
+  const storeAccountId = useAccountStore((s) => s.currentAccountId);
+  const currentAccountId = authAccountId || storeAccountId;
   const dataRevision = useAccountStore((s) => s.dataRevision);
   const isBalanceHidden = useUIStore((s) => s.isBalanceHidden);
   const toggleBalanceHidden = useUIStore((s) => s.toggleBalanceHidden);
@@ -99,7 +99,6 @@ export const GoalsDebtsHubScreen: React.FC = () => {
     currency: 'USD',
   });
 
-  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
   // Modals
@@ -127,14 +126,13 @@ export const GoalsDebtsHubScreen: React.FC = () => {
     } catch (err) {
       console.warn('[GoalsDebtsHub] loadData error:', err);
     } finally {
-      setLoading(false);
       setRefreshing(false);
     }
-  }, [currentAccountId, service, dataRevision]);
+  }, [currentAccountId, service]);
 
   useEffect(() => {
     loadData();
-  }, [loadData]);
+  }, [loadData, dataRevision]);
 
   useFocusEffect(
     useCallback(() => {
@@ -494,7 +492,7 @@ export const GoalsDebtsHubScreen: React.FC = () => {
               name="flag-checkered"
               size={14}
               color={mainTab === 'goals' ? themeColors.background : themeColors.textMuted}
-              style={{ marginRight: 6 }}
+              style={styles.segmentedTabIcon}
             />
             <Text
               style={[
@@ -525,7 +523,7 @@ export const GoalsDebtsHubScreen: React.FC = () => {
               name="hand-coin-outline"
               size={14}
               color={mainTab === 'debts' ? themeColors.background : themeColors.textMuted}
-              style={{ marginRight: 6 }}
+              style={styles.segmentedTabIcon}
             />
             <Text
               style={[
@@ -908,6 +906,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingVertical: 8,
     borderRadius: 2,
+  },
+  segmentedTabIcon: {
+    marginRight: 6,
   },
   segmentedTabText: {
     fontSize: 11,
