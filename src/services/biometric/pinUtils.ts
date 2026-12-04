@@ -8,20 +8,64 @@
  */
 
 import CryptoJS from 'crypto-js';
+import { v4 as uuidv4 } from 'uuid';
 
-/**
- * Hash a PIN using SHA256 (consistent with password hashing in authStore)
- */
-export function hashPin(pin: string): string {
-  return CryptoJS.SHA256(pin).toString();
+const PBKDF2_PREFIX = 'pbkdf2';
+const PBKDF2_ITERATIONS = 10000;
+const PBKDF2_KEY_SIZE_WORDS = 8; // 256 bits
+
+function generatePinSalt(): string {
+  try {
+    return CryptoJS.lib.WordArray.random(16).toString();
+  } catch {
+    return uuidv4().replace(/-/g, '');
+  }
+}
+
+function constantTimeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
 }
 
 /**
- * Verify PIN against stored hash
+ * Hash a PIN using salted PBKDF2-SHA256
+ */
+export function hashPin(pin: string): string {
+  const salt = generatePinSalt();
+  const derived = CryptoJS.PBKDF2(pin, salt, {
+    keySize: PBKDF2_KEY_SIZE_WORDS,
+    iterations: PBKDF2_ITERATIONS,
+    hasher: CryptoJS.algo.SHA256,
+  }).toString();
+  return `${PBKDF2_PREFIX}:${salt}:${derived}`;
+}
+
+/**
+ * Verify PIN against stored salted PBKDF2 hash or legacy SHA-256 hash
  */
 export function verifyPin(pin: string, storedHash: string): boolean {
-  const inputHash = hashPin(pin);
-  return inputHash === storedHash;
+  if (!pin || !storedHash) return false;
+
+  if (storedHash.startsWith(`${PBKDF2_PREFIX}:`)) {
+    const parts = storedHash.split(':');
+    if (parts.length !== 3 || !parts[1] || !parts[2]) {
+      return false;
+    }
+    const [, salt, expectedHash] = parts;
+    const derived = CryptoJS.PBKDF2(pin, salt, {
+      keySize: PBKDF2_KEY_SIZE_WORDS,
+      iterations: PBKDF2_ITERATIONS,
+      hasher: CryptoJS.algo.SHA256,
+    }).toString();
+    return constantTimeEqual(derived, expectedHash);
+  }
+
+  const legacyHash = CryptoJS.SHA256(pin).toString();
+  return constantTimeEqual(legacyHash, storedHash);
 }
 
 /**
@@ -41,15 +85,14 @@ export function validatePinFormat(pin: string): { valid: boolean; error?: string
 }
 
 /**
- * Check if PIN is too simple (e.g., 1234, 0000)
+ * Check if PIN is too simple (e.g., 1234, 123456, 654321, 0000)
  */
 export function isPinTooSimple(pin: string): boolean {
-  // Check for sequential numbers
-  const sequential = ['0123', '1234', '2345', '3456', '4567', '5678', '6789'];
-  const reverseSequential = ['9876', '8765', '7654', '6543', '5432', '4321', '3210'];
+  if (!pin || pin.length < 4) return true;
 
-  // Check for repeating digits
-  const repeating = /^(\d)\1+$/.test(pin);
+  const isRepeating = /^(\d)\1+$/.test(pin);
+  const isAscending = '0123456789'.includes(pin);
+  const isDescending = '9876543210'.includes(pin);
 
-  return sequential.includes(pin) || reverseSequential.includes(pin) || repeating;
+  return isRepeating || isAscending || isDescending;
 }

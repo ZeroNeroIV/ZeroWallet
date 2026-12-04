@@ -106,7 +106,7 @@ function getNextFirstOfMonth(): number {
 
 export const useSettingsStore = create<SettingsState>()(
   persist(
-    (set, get) => ({
+    (set) => ({
       // State
       salarySettings: defaultSalarySettings,
       notificationSettings: defaultNotificationSettings,
@@ -160,7 +160,13 @@ export const useSettingsStore = create<SettingsState>()(
           },
         }));
 
-        console.log('[SettingsStore] Security settings updated:', settings);
+        const redacted = {
+          ...settings,
+          ...(settings.pinHash !== undefined
+            ? { pinHash: settings.pinHash ? '[REDACTED]' : null }
+            : {}),
+        };
+        console.log('[SettingsStore] Security settings updated:', redacted);
       },
 
       updateGoogleDriveSettings: (settings) => {
@@ -171,7 +177,16 @@ export const useSettingsStore = create<SettingsState>()(
           },
         }));
 
-        console.log('[SettingsStore] Google Drive settings updated:', settings);
+        const redacted = {
+          ...settings,
+          ...(settings.accessToken !== undefined
+            ? { accessToken: settings.accessToken ? '[REDACTED]' : null }
+            : {}),
+          ...(settings.refreshToken !== undefined
+            ? { refreshToken: settings.refreshToken ? '[REDACTED]' : null }
+            : {}),
+        };
+        console.log('[SettingsStore] Google Drive settings updated:', redacted);
       },
 
       disconnectGoogleDrive: () => {
@@ -190,14 +205,33 @@ export const useSettingsStore = create<SettingsState>()(
           aiSettings: {
             ...state.aiSettings,
             ...settings,
-            // Auto-update isConfigured when apiKey changes
-            isConfigured: settings.apiKey !== undefined
-              ? settings.apiKey !== null && settings.apiKey.length > 0
-              : state.aiSettings.isConfigured,
+            // Honor explicit isConfigured (e.g. keyless custom_openai / Ollama), else derive from apiKey
+            isConfigured:
+              settings.isConfigured !== undefined
+                ? settings.isConfigured
+                : settings.apiKey !== undefined
+                  ? settings.apiKey !== null && settings.apiKey.length > 0
+                  : state.aiSettings.isConfigured,
           },
         }));
 
-        console.log('[SettingsStore] AI settings updated:', settings);
+        const redacted = {
+          ...settings,
+          ...(settings.apiKey !== undefined ? { apiKey: settings.apiKey ? '[REDACTED]' : null } : {}),
+          ...(settings.geminiApiKey !== undefined
+            ? { geminiApiKey: settings.geminiApiKey ? '[REDACTED]' : null }
+            : {}),
+          ...(settings.groqApiKey !== undefined
+            ? { groqApiKey: settings.groqApiKey ? '[REDACTED]' : null }
+            : {}),
+          ...(settings.openrouterApiKey !== undefined
+            ? { openrouterApiKey: settings.openrouterApiKey ? '[REDACTED]' : null }
+            : {}),
+          ...(settings.customApiKey !== undefined
+            ? { customApiKey: settings.customApiKey ? '[REDACTED]' : null }
+            : {}),
+        };
+        console.log('[SettingsStore] AI settings updated:', redacted);
       },
 
       resetSettings: () => {

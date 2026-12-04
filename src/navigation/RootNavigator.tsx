@@ -1,6 +1,6 @@
 // Root Navigator - Switches between Auth and Main stacks
 import React, { useEffect, useState, useRef } from 'react';
-import { NavigationContainer, DefaultTheme, DarkTheme } from '@react-navigation/native';
+import { NavigationContainer, DefaultTheme } from '@react-navigation/native';
 import { createStackNavigator } from '@react-navigation/stack';
 import type { RootStackParamList } from '../types/navigation';
 import type { LinkingOptions } from '@react-navigation/native';
@@ -12,7 +12,7 @@ import { initDatabase } from '../database';
 import BiometricLockScreen from '../screens/security/BiometricLockScreen';
 import SplashScreen from '../screens/SplashScreen';
 import IntroScreen from '../screens/IntroScreen';
-import { View, Text, StyleSheet, ActivityIndicator, AppState, AppStateStatus } from 'react-native';
+import { View, Modal, StyleSheet, AppState, AppStateStatus } from 'react-native';
 import {
   initializeNotificationChannels,
   requestNotificationPermission,
@@ -35,6 +35,7 @@ const linking: LinkingOptions<RootStackParamList> = {
   config: {
     screens: {
       Main: {
+        initialRouteName: 'Dashboard',
         screens: {
           AddTransaction: {
             path: 'add-transaction',
@@ -61,13 +62,16 @@ export function RootNavigator() {
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   const hasSeenIntro = useSettingsStore((state) => state.hasSeenIntro);
   const securitySettings = useSettingsStore((state) => state.securitySettings);
-  const updateSecuritySettings = useSettingsStore((state) => state.updateSecuritySettings);
   const taskRunnerIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const appState = useRef<AppStateStatus>(AppState.currentState);
+  const hasCheckedInitialLockRef = useRef(false);
+  const hasRunMissedTasksRef = useRef(false);
+  const pendingResumeTasksRef = useRef(false);
+  const backgroundedAtRef = useRef<number | null>(null);
   const { isDark } = useTheme();
   const themeColors = useThemeColors();
 
-  // Initialize database, notifications, and background tasks
+  // Initialize database, notifications, and periodic scheduler
   useEffect(() => {
     const initialize = async () => {
       try {
@@ -84,20 +88,13 @@ export function RootNavigator() {
         // 3. Request notification permission
         await requestNotificationPermission();
 
-        // 4. Run missed tasks check (catch up on missed salary, subscriptions, etc.)
-        const currentAccountId = useAuthStore.getState().currentAccountId;
-        if (currentAccountId) {
-          await runMissedTasks(currentAccountId);
-        }
-
-        // 5. Schedule daily nudge, periodic nudges and salary reminder
+        // 4. Schedule daily nudge, periodic nudges and salary reminder
         await scheduleDailyNudge();
         await schedulePeriodicNudges();
         await scheduleSalaryReminder();
 
-        // 6. Start periodic task runner (runs every hour while app is active)
+        // 5. Start periodic task runner (runs every hour while app is active)
         taskRunnerIntervalRef.current = schedulePeriodicTaskRunner(60);
-
       } catch (error) {
         console.error('[App] Initialization error:', error);
       } finally {
@@ -115,42 +112,84 @@ export function RootNavigator() {
     };
   }, []);
 
-  // Check if biometric auth needed after initialization
+  // Cold-start lock check (runs once per authenticated session) & reset on logout
   useEffect(() => {
-    if (!isInitializing && isAuthenticated && securitySettings.isEnabled && !needsBiometricAuth) {
-      // Check if need to re-authenticate based on timeout
-      const now = Date.now();
-      const lastAuth = securitySettings.lastAuthTime || 0;
-      const timeout = securitySettings.autoLockTimeout * 1000; // Convert to ms
+    if (!isAuthenticated) {
+      hasCheckedInitialLockRef.current = false;
+      hasRunMissedTasksRef.current = false;
+      pendingResumeTasksRef.current = false;
+      backgroundedAtRef.current = null;
+      setNeedsBiometricAuth(false);
+      return;
+    }
 
-      if (timeout === 0 || (now - lastAuth) > timeout) {
-        setNeedsBiometricAuth(true);
+    if (!isInitializing && !hasCheckedInitialLockRef.current) {
+      hasCheckedInitialLockRef.current = true;
+      if (securitySettings.isEnabled) {
+        const now = Date.now();
+        const lastAuth = securitySettings.lastAuthTime;
+        const timeout = securitySettings.autoLockTimeout * 1000;
+        if (timeout === 0 || !lastAuth || now - lastAuth > timeout) {
+          setNeedsBiometricAuth(true);
+        }
       }
     }
-  }, [isInitializing, isAuthenticated, securitySettings.isEnabled, securitySettings.autoLockTimeout]);
+  }, [
+    isInitializing,
+    isAuthenticated,
+    securitySettings.isEnabled,
+    securitySettings.autoLockTimeout,
+    securitySettings.lastAuthTime,
+  ]);
 
-  // Listen to app state changes (foreground/background)
+  // Run startup missed tasks once initialized, authenticated, and unlocked
+  useEffect(() => {
+    if (isInitializing || !isAuthenticated || needsBiometricAuth) return;
+
+    const currentAccountId = useAuthStore.getState().currentAccountId;
+    if (!currentAccountId) return;
+
+    if (!hasRunMissedTasksRef.current) {
+      hasRunMissedTasksRef.current = true;
+      pendingResumeTasksRef.current = false;
+      runMissedTasks(currentAccountId).catch((err) =>
+        console.error('[App] runMissedTasks failed:', err)
+      );
+    } else if (pendingResumeTasksRef.current) {
+      pendingResumeTasksRef.current = false;
+      runAllBackgroundTasks(currentAccountId).catch((err) =>
+        console.error('[App] runAllBackgroundTasks failed:', err)
+      );
+    }
+  }, [isInitializing, isAuthenticated, needsBiometricAuth]);
+
+  // Listen to app state changes (background -> active) without locking on Face ID 'inactive' sheet
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (nextAppState) => {
-      // App just came to foreground
-      if (
-        appState.current.match(/inactive|background/) &&
-        nextAppState === 'active'
-      ) {
-        console.log('[App] App came to foreground - running background tasks');
-        const foregroundAccountId = useAuthStore.getState().currentAccountId;
-        if (foregroundAccountId) {
-          runAllBackgroundTasks(foregroundAccountId);
-        }
+      if (nextAppState === 'background' && backgroundedAtRef.current === null) {
+        backgroundedAtRef.current = Date.now();
+      }
 
-        // Check if need biometric auth on foreground (only if not already showing)
-        if (isAuthenticated && securitySettings.isEnabled && !needsBiometricAuth) {
-          const now = Date.now();
-          const lastAuth = securitySettings.lastAuthTime || 0;
+      if (appState.current !== 'active' && nextAppState === 'active') {
+        const backgroundedAt = backgroundedAtRef.current;
+        backgroundedAtRef.current = null;
+
+        if (backgroundedAt !== null && isAuthenticated) {
           const timeout = securitySettings.autoLockTimeout * 1000;
+          const elapsed = Date.now() - backgroundedAt;
+          const shouldLock =
+            securitySettings.isEnabled && (timeout === 0 || elapsed >= timeout);
 
-          if (timeout === 0 || (now - lastAuth) > timeout) {
+          if (shouldLock) {
+            pendingResumeTasksRef.current = true;
             setNeedsBiometricAuth(true);
+          } else {
+            const foregroundAccountId = useAuthStore.getState().currentAccountId;
+            if (foregroundAccountId && !needsBiometricAuth) {
+              runAllBackgroundTasks(foregroundAccountId).catch((err) =>
+                console.error('[App] runAllBackgroundTasks failed:', err)
+              );
+            }
           }
         }
       }
@@ -161,11 +200,10 @@ export function RootNavigator() {
     return () => {
       subscription.remove();
     };
-  }, [isAuthenticated, securitySettings.isEnabled, securitySettings.lastAuthTime, securitySettings.autoLockTimeout, needsBiometricAuth]);
+  }, [isAuthenticated, securitySettings.isEnabled, securitySettings.autoLockTimeout, needsBiometricAuth]);
 
-  // Handle successful biometric authentication
+  // Handle successful biometric/PIN authentication
   const handleBiometricAuthenticated = () => {
-    // BiometricLockScreen already updates lastAuthTime, so just clear the flag
     setNeedsBiometricAuth(false);
   };
 
@@ -191,10 +229,6 @@ export function RootNavigator() {
     fonts: DefaultTheme.fonts,
   };
 
-  // Keep NavigationContainer mounted so navigation state is preserved
-  // when the biometric lock appears on resume. The lock renders as an
-  // overlay on top. A cold start still mounts fresh at the default
-  // initial route (Dashboard), so closing the app resets to home.
   const showLockOverlay = isAuthenticated && needsBiometricAuth;
 
   return (
@@ -208,11 +242,17 @@ export function RootNavigator() {
           )}
         </Stack.Navigator>
       </NavigationContainer>
-      {showLockOverlay && (
+      <Modal
+        visible={showLockOverlay}
+        animationType="none"
+        transparent={false}
+        statusBarTranslucent
+        onRequestClose={() => {}}
+      >
         <View style={styles.lockOverlay}>
           <BiometricLockScreen onAuthenticated={handleBiometricAuthenticated} />
         </View>
-      )}
+      </Modal>
     </View>
   );
 }
@@ -222,19 +262,6 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   lockOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    zIndex: 999,
-    elevation: 999,
-  },
-  loadingContainer: {
     flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: '#fff',
-  },
-  loadingText: {
-    marginTop: 16,
-    fontSize: 16,
-    color: '#666',
   },
 });

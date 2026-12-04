@@ -24,12 +24,13 @@ import {
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useSettingsStore } from '../../store/settingsStore';
 import {
+  authenticateWithBiometrics,
   checkBiometricCapabilities,
   getBiometricTypeName,
-  getBiometricIcon,
 } from '../../services/biometric/biometricAuth';
 import {
   hashPin,
+  verifyPin,
   validatePinFormat,
   isPinTooSimple,
 } from '../../services/biometric/pinUtils';
@@ -53,6 +54,9 @@ export default function SecuritySettingsScreen({ navigation }: any) {
   const [biometricAvailable, setBiometricAvailable] = useState(false);
   const [biometricType, setBiometricType] = useState<'fingerprint' | 'faceId' | 'iris' | 'none'>('none');
   const [showPinModal, setShowPinModal] = useState(false);
+  const [pinModalMode, setPinModalMode] = useState<'setup' | 'change' | 'disable'>('setup');
+  const [requireCurrentPin, setRequireCurrentPin] = useState(false);
+  const [currentPin, setCurrentPin] = useState('');
   const [pin, setPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
   const [isSavingPin, setIsSavingPin] = useState(false);
@@ -68,6 +72,45 @@ export default function SecuritySettingsScreen({ navigation }: any) {
     })();
   }, []);
 
+  const disableShieldNow = () => {
+    mediumHaptic();
+    updateSecuritySettings({
+      isEnabled: false,
+      authType: 'none',
+      biometricEnabled: false,
+      pinHash: null,
+      lastAuthTime: null,
+      failedAttempts: 0,
+      lockoutUntil: null,
+    });
+  };
+
+  const resetPinModalFields = () => {
+    setCurrentPin('');
+    setPin('');
+    setConfirmPin('');
+  };
+
+  const verifyCurrentAuthorization = async (
+    mode: 'change' | 'disable',
+    onAuthorizedViaBiometric: () => void
+  ) => {
+    if (securitySettings.authType === 'biometric' && biometricAvailable) {
+      const result = await authenticateWithBiometrics();
+      if (result.success) {
+        onAuthorizedViaBiometric();
+        return;
+      }
+    }
+
+    // Fallback to requiring current Master PIN verification in modal
+    resetPinModalFields();
+    setPinModalMode(mode);
+    setRequireCurrentPin(Boolean(securitySettings.pinHash));
+    setEnableBiometricAfterPin(securitySettings.authType === 'biometric');
+    setShowPinModal(true);
+  };
+
   const handleToggleAppLock = () => {
     if (securitySettings.isEnabled) {
       Alert.alert(
@@ -79,15 +122,7 @@ export default function SecuritySettingsScreen({ navigation }: any) {
             text: 'Disable Shield',
             style: 'destructive',
             onPress: () => {
-              mediumHaptic();
-              updateSecuritySettings({
-                isEnabled: false,
-                authType: 'none',
-                pinHash: null,
-                lastAuthTime: null,
-                failedAttempts: 0,
-                lockoutUntil: null,
-              });
+              verifyCurrentAuthorization('disable', disableShieldNow);
             },
           },
         ]
@@ -104,8 +139,9 @@ export default function SecuritySettingsScreen({ navigation }: any) {
               onPress: () => {
                 lightHaptic();
                 setEnableBiometricAfterPin(false);
-                setPin('');
-                setConfirmPin('');
+                setPinModalMode('setup');
+                setRequireCurrentPin(false);
+                resetPinModalFields();
                 setShowPinModal(true);
               },
             },
@@ -114,8 +150,9 @@ export default function SecuritySettingsScreen({ navigation }: any) {
               onPress: () => {
                 mediumHaptic();
                 setEnableBiometricAfterPin(true);
-                setPin('');
-                setConfirmPin('');
+                setPinModalMode('setup');
+                setRequireCurrentPin(false);
+                resetPinModalFields();
                 setShowPinModal(true);
               },
             },
@@ -124,14 +161,30 @@ export default function SecuritySettingsScreen({ navigation }: any) {
       } else {
         lightHaptic();
         setEnableBiometricAfterPin(false);
-        setPin('');
-        setConfirmPin('');
+        setPinModalMode('setup');
+        setRequireCurrentPin(false);
+        resetPinModalFields();
         setShowPinModal(true);
       }
     }
   };
 
   const handleSavePin = () => {
+    if (requireCurrentPin && securitySettings.pinHash) {
+      if (!currentPin || !verifyPin(currentPin, securitySettings.pinHash)) {
+        errorHaptic();
+        Alert.alert('Incorrect Current PIN', 'Current Master PIN does not match.');
+        return;
+      }
+    }
+
+    if (pinModalMode === 'disable') {
+      disableShieldNow();
+      resetPinModalFields();
+      setShowPinModal(false);
+      return;
+    }
+
     if (!pin || !confirmPin) {
       errorHaptic();
       Alert.alert('Required', 'Please enter and confirm your PIN.');
@@ -159,6 +212,7 @@ export default function SecuritySettingsScreen({ navigation }: any) {
 
     setIsSavingPin(true);
     const pinHash = hashPin(pin);
+    const now = Date.now();
 
     if (enableBiometricAfterPin) {
       updateSecuritySettings({
@@ -166,8 +220,12 @@ export default function SecuritySettingsScreen({ navigation }: any) {
         authType: 'biometric',
         pinHash,
         biometricEnabled: true,
+        lastAuthTime: now,
+        failedAttempts: 0,
+        lockoutUntil: null,
       });
       mediumHaptic();
+      resetPinModalFields();
       setShowPinModal(false);
       setIsSavingPin(false);
       Alert.alert('SHIELD ACTIVATED', `${getBiometricTypeName(biometricType)} and PIN backup are now active.`);
@@ -177,8 +235,12 @@ export default function SecuritySettingsScreen({ navigation }: any) {
         authType: 'pin',
         pinHash,
         biometricEnabled: false,
+        lastAuthTime: now,
+        failedAttempts: 0,
+        lockoutUntil: null,
       });
       mediumHaptic();
+      resetPinModalFields();
       setShowPinModal(false);
       setIsSavingPin(false);
       Alert.alert('SHIELD ACTIVATED', 'Master PIN protection is now active.');
@@ -307,9 +369,13 @@ export default function SecuritySettingsScreen({ navigation }: any) {
               style={styles.row}
               onPress={() => {
                 lightHaptic();
-                setPin('');
-                setConfirmPin('');
-                setShowPinModal(true);
+                verifyCurrentAuthorization('change', () => {
+                  resetPinModalFields();
+                  setPinModalMode('change');
+                  setRequireCurrentPin(false);
+                  setEnableBiometricAfterPin(securitySettings.authType === 'biometric');
+                  setShowPinModal(true);
+                });
               }}
             >
               <View style={styles.rowLeft}>
@@ -388,50 +454,78 @@ export default function SecuritySettingsScreen({ navigation }: any) {
         visible={showPinModal}
         transparent
         animationType="fade"
-        onRequestClose={() => setShowPinModal(false)}
+        onRequestClose={() => {
+          resetPinModalFields();
+          setShowPinModal(false);
+        }}
       >
         <View style={styles.modalBackdrop}>
           <View style={styles.modalBox}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalSuper}>SECURITY AUTHORIZATION</Text>
               <Text style={styles.modalTitle}>
-                {securitySettings.pinHash ? 'UPDATE MASTER PIN' : 'CONFIGURE MASTER PIN'}
+                {pinModalMode === 'disable'
+                  ? 'DISABLE APP SHIELD'
+                  : pinModalMode === 'change'
+                    ? 'UPDATE MASTER PIN'
+                    : 'CONFIGURE MASTER PIN'}
               </Text>
             </View>
 
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>ENTER NEW PIN (4-6 DIGITS)</Text>
-              <TextInput
-                style={styles.pinTextInput}
-                value={pin}
-                onChangeText={setPin}
-                keyboardType="numeric"
-                secureTextEntry
-                maxLength={6}
-                placeholder="····"
-                placeholderTextColor={themeColors.textSecondary}
-              />
-            </View>
+            {requireCurrentPin && (
+              <View style={styles.inputGroup}>
+                <Text style={styles.inputLabel}>ENTER CURRENT PIN</Text>
+                <TextInput
+                  style={styles.pinTextInput}
+                  value={currentPin}
+                  onChangeText={setCurrentPin}
+                  keyboardType="numeric"
+                  secureTextEntry
+                  maxLength={6}
+                  placeholder="····"
+                  placeholderTextColor={themeColors.textSecondary}
+                />
+              </View>
+            )}
 
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>CONFIRM NEW PIN</Text>
-              <TextInput
-                style={styles.pinTextInput}
-                value={confirmPin}
-                onChangeText={setConfirmPin}
-                keyboardType="numeric"
-                secureTextEntry
-                maxLength={6}
-                placeholder="····"
-                placeholderTextColor={themeColors.textSecondary}
-              />
-            </View>
+            {pinModalMode !== 'disable' && (
+              <>
+                <View style={styles.inputGroup}>
+                  <Text style={styles.inputLabel}>ENTER NEW PIN (4-6 DIGITS)</Text>
+                  <TextInput
+                    style={styles.pinTextInput}
+                    value={pin}
+                    onChangeText={setPin}
+                    keyboardType="numeric"
+                    secureTextEntry
+                    maxLength={6}
+                    placeholder="····"
+                    placeholderTextColor={themeColors.textSecondary}
+                  />
+                </View>
+
+                <View style={styles.inputGroup}>
+                  <Text style={styles.inputLabel}>CONFIRM NEW PIN</Text>
+                  <TextInput
+                    style={styles.pinTextInput}
+                    value={confirmPin}
+                    onChangeText={setConfirmPin}
+                    keyboardType="numeric"
+                    secureTextEntry
+                    maxLength={6}
+                    placeholder="····"
+                    placeholderTextColor={themeColors.textSecondary}
+                  />
+                </View>
+              </>
+            )}
 
             <View style={styles.modalActions}>
               <TouchableOpacity
                 style={styles.cancelBtn}
                 onPress={() => {
                   lightHaptic();
+                  resetPinModalFields();
                   setShowPinModal(false);
                 }}
               >
@@ -446,7 +540,9 @@ export default function SecuritySettingsScreen({ navigation }: any) {
                 {isSavingPin ? (
                   <ActivityIndicator size="small" color={themeColors.background} />
                 ) : (
-                  <Text style={styles.saveBtnText}>SAVE & ARM</Text>
+                  <Text style={styles.saveBtnText}>
+                    {pinModalMode === 'disable' ? 'CONFIRM DISABLE' : 'SAVE & ARM'}
+                  </Text>
                 )}
               </TouchableOpacity>
             </View>

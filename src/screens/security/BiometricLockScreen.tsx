@@ -8,7 +8,7 @@
  * - Hardware lockout tracking with second countdown
  */
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
   View,
   Text,
@@ -17,6 +17,7 @@ import {
   TextInput,
   Alert,
   ActivityIndicator,
+  BackHandler,
 } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useSettingsStore } from '../../store/settingsStore';
@@ -26,7 +27,7 @@ import {
   getBiometricIcon,
   getBiometricTypeName,
 } from '../../services/biometric/biometricAuth';
-import { verifyPin, validatePinFormat } from '../../services/biometric/pinUtils';
+import { verifyPin, validatePinFormat, hashPin } from '../../services/biometric/pinUtils';
 import { lightHaptic, mediumHaptic, errorHaptic } from '../../services/haptics/hapticFeedback';
 import { useThemeColors } from '../../hooks/useThemeColors';
 import { spacing } from '../../theme/spacing';
@@ -48,82 +49,154 @@ export const BiometricLockScreen: React.FC<BiometricLockScreenProps> = ({ onAuth
   const [lockoutRemaining, setLockoutRemaining] = useState(0);
   const [hasAuthenticated, setHasAuthenticated] = useState(false);
 
+  const biometricTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isMountedRef = useRef(true);
+  const isAuthenticatingRef = useRef(false);
+
   const styles = useMemo(() => createStyles(themeColors), [themeColors]);
 
   useEffect(() => {
-    if (!hasAuthenticated) {
-      checkCapabilities();
-      checkLockout();
-    }
-  }, [hasAuthenticated]);
+    isMountedRef.current = true;
+    const backSub = BackHandler.addEventListener('hardwareBackPress', () => true);
 
-  const checkCapabilities = async () => {
-    const capabilities = await checkBiometricCapabilities();
-    setBiometricType(capabilities.biometricType);
-
-    if (capabilities.isAvailable && securitySettings.authType === 'biometric') {
-      setTimeout(() => handleBiometricAuth(), 400);
-    }
-  };
-
-  const checkLockout = () => {
-    if (securitySettings.lockoutUntil) {
-      const now = Date.now();
-      if (now < securitySettings.lockoutUntil) {
-        setIsLocked(true);
-        const remaining = Math.ceil((securitySettings.lockoutUntil - now) / 1000);
-        setLockoutRemaining(remaining);
-
-        const interval = setInterval(() => {
-          const newRemaining = Math.ceil((securitySettings.lockoutUntil! - Date.now()) / 1000);
-          if (newRemaining <= 0) {
-            setIsLocked(false);
-            clearInterval(interval);
-            updateSecuritySettings({ lockoutUntil: null, failedAttempts: 0 });
-          } else {
-            setLockoutRemaining(newRemaining);
-          }
-        }, 1000);
-
-        return () => clearInterval(interval);
-      } else {
-        updateSecuritySettings({ lockoutUntil: null, failedAttempts: 0 });
+    return () => {
+      isMountedRef.current = false;
+      backSub.remove();
+      if (biometricTimerRef.current) {
+        clearTimeout(biometricTimerRef.current);
+        biometricTimerRef.current = null;
       }
+    };
+  }, []);
+
+  const handleBiometricAuth = useCallback(async () => {
+    const activeLockoutUntil = useSettingsStore.getState().securitySettings.lockoutUntil;
+    if (
+      hasAuthenticated ||
+      isAuthenticatingRef.current ||
+      (activeLockoutUntil && activeLockoutUntil > Date.now())
+    ) {
+      return;
     }
-  };
 
-  const handleBiometricAuth = async () => {
-    if (hasAuthenticated || isAuthenticating) return;
-
+    isAuthenticatingRef.current = true;
     setIsAuthenticating(true);
     lightHaptic();
 
-    const result = await authenticateWithBiometrics();
+    try {
+      const result = await authenticateWithBiometrics();
+      if (!isMountedRef.current) return;
 
-    if (result.success) {
-      setHasAuthenticated(true);
-      mediumHaptic();
-      updateSecuritySettings({
-        lastAuthTime: Date.now(),
-        failedAttempts: 0,
-      });
-      onAuthenticated();
-    } else {
-      errorHaptic();
-      setShowPinInput(true);
+      if (result.success) {
+        setHasAuthenticated(true);
+        mediumHaptic();
+        updateSecuritySettings({
+          lastAuthTime: Date.now(),
+          failedAttempts: 0,
+          lockoutUntil: null,
+        });
+        onAuthenticated();
+      } else {
+        errorHaptic();
+        setShowPinInput(true);
+      }
+    } finally {
+      isAuthenticatingRef.current = false;
+      if (isMountedRef.current) {
+        setIsAuthenticating(false);
+      }
+    }
+  }, [hasAuthenticated, updateSecuritySettings, onAuthenticated]);
+
+  // Manage hardware lockout countdown with full interval cleanup
+  useEffect(() => {
+    const lockoutUntil = securitySettings.lockoutUntil;
+    if (!lockoutUntil) {
+      setIsLocked(false);
+      setLockoutRemaining(0);
+      return;
     }
 
-    setIsAuthenticating(false);
-  };
+    const now = Date.now();
+    if (now >= lockoutUntil) {
+      setIsLocked(false);
+      setLockoutRemaining(0);
+      updateSecuritySettings({ lockoutUntil: null, failedAttempts: 0 });
+      return;
+    }
+
+    setIsLocked(true);
+    setLockoutRemaining(Math.ceil((lockoutUntil - now) / 1000));
+
+    const interval = setInterval(() => {
+      const newRemaining = Math.ceil((lockoutUntil - Date.now()) / 1000);
+      if (newRemaining <= 0) {
+        clearInterval(interval);
+        setIsLocked(false);
+        setLockoutRemaining(0);
+        updateSecuritySettings({ lockoutUntil: null, failedAttempts: 0 });
+      } else {
+        setLockoutRemaining(newRemaining);
+      }
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, [securitySettings.lockoutUntil, updateSecuritySettings]);
+
+  // Check biometric capabilities and trigger auto-prompt only if not locked out
+  useEffect(() => {
+    if (hasAuthenticated) return;
+
+    let cancelled = false;
+    (async () => {
+      const capabilities = await checkBiometricCapabilities();
+      if (cancelled || !isMountedRef.current) return;
+
+      setBiometricType(capabilities.biometricType);
+      const lockoutActive =
+        securitySettings.lockoutUntil !== null && securitySettings.lockoutUntil > Date.now();
+
+      if (
+        capabilities.isAvailable &&
+        securitySettings.authType === 'biometric' &&
+        !lockoutActive
+      ) {
+        if (biometricTimerRef.current) {
+          clearTimeout(biometricTimerRef.current);
+        }
+        biometricTimerRef.current = setTimeout(() => {
+          biometricTimerRef.current = null;
+          handleBiometricAuth();
+        }, 400);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      if (biometricTimerRef.current) {
+        clearTimeout(biometricTimerRef.current);
+        biometricTimerRef.current = null;
+      }
+    };
+  }, [
+    hasAuthenticated,
+    securitySettings.authType,
+    securitySettings.lockoutUntil,
+    handleBiometricAuth,
+  ]);
 
   const handlePinSubmit = () => {
     lightHaptic();
 
-    if (isLocked) {
+    const activeLockoutUntil = securitySettings.lockoutUntil;
+    if (isLocked || (activeLockoutUntil && activeLockoutUntil > Date.now())) {
+      const remaining = activeLockoutUntil
+        ? Math.max(1, Math.ceil((activeLockoutUntil - Date.now()) / 1000))
+        : lockoutRemaining;
       errorHaptic();
       Alert.alert(
         'HARDWARE LOCKOUT',
-        `Too many failed attempts. Try again in ${lockoutRemaining} seconds.`
+        `Too many failed attempts. Try again in ${remaining} seconds.`
       );
       return;
     }
@@ -140,9 +213,14 @@ export const BiometricLockScreen: React.FC<BiometricLockScreenProps> = ({ onAuth
     if (securitySettings.pinHash && verifyPin(pin, securitySettings.pinHash)) {
       setHasAuthenticated(true);
       mediumHaptic();
+      const upgradedHash = securitySettings.pinHash.startsWith('pbkdf2:')
+        ? securitySettings.pinHash
+        : hashPin(pin);
       updateSecuritySettings({
+        pinHash: upgradedHash,
         lastAuthTime: Date.now(),
         failedAttempts: 0,
+        lockoutUntil: null,
       });
       setPin('');
       onAuthenticated();
@@ -285,7 +363,7 @@ export const BiometricLockScreen: React.FC<BiometricLockScreenProps> = ({ onAuth
 
       {/* Footer Info */}
       <View style={styles.footer}>
-        <Text style={styles.footerText}>SECURE CRYPTOGRAPHIC ENCLAVE · SHA-256</Text>
+        <Text style={styles.footerText}>SECURE CRYPTOGRAPHIC ENCLAVE · PBKDF2 · SHA-256</Text>
       </View>
     </View>
   );

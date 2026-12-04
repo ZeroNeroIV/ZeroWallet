@@ -9,7 +9,6 @@
  */
 
 import ReactNativeBiometrics from 'react-native-biometrics';
-import { Platform } from 'react-native';
 
 // Disable device credentials fallback - require biometric only
 const rnBiometrics = new ReactNativeBiometrics({
