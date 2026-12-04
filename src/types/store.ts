@@ -49,6 +49,10 @@ export interface AccountState {
     accountId: string,
     updates: Partial<AccountBalance>
   ) => void;
+  replaceBalance: (
+    accountId: string,
+    balance: Partial<AccountBalance>
+  ) => void;
   getCurrentBalance: (accountId?: string) => AccountBalance | null;
   getAccountBalance: (accountId: string) => AccountBalance | null;
   initializeBalance: (accountId: string) => void;

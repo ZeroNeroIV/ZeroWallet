@@ -11,6 +11,7 @@ export interface VaultBalances {
   physicalBalance: number;
   totalBalance: number;
   availableBalance: number;
+  [key: string]: number | undefined;
 }
 
 /**

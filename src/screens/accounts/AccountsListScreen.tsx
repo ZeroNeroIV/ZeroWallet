@@ -16,6 +16,9 @@ import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useAuthStore } from '../../store/authStore';
 import { useAccountStore } from '../../store/accountStore';
 import { AccountRepository } from '../../database/repositories/AccountRepository';
+import { TransactionRepository } from '../../database/repositories/TransactionRepository';
+import { calculateVaultBalances, normalizeAccountBalance } from '../../utils/balanceCalculator';
+import { formatCurrency } from '../../utils/currencyFormatter';
 import type { Account } from '../../types/models';
 import { colors } from '../../theme/colors';
 import { spacing, borderRadius } from '../../theme/spacing';
@@ -33,22 +36,41 @@ export default function AccountsListScreen() {
   const currentUser = useAuthStore((state) => state.currentUser);
   const currentAccountId = useAuthStore((state) => state.currentAccountId);
   const switchAccount = useAuthStore((state) => state.switchAccount);
-  const getAccountBalance = useAccountStore((state) => state.getAccountBalance);
+  const balances = useAccountStore((state) => state.balances);
+  const dataRevision = useAccountStore((state) => state.dataRevision);
   const themeColors = useThemeColors();
 
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  
+
   const styles = useMemo(() => createStyles(themeColors), [themeColors]);
 
-  const loadAccounts = async () => {
-    if (!currentUser) return;
+  const loadAccounts = useCallback(async () => {
+    if (!currentUser) {
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
 
     try {
       const accountRepo = new AccountRepository();
+      const txRepo = new TransactionRepository();
       const userAccounts = await accountRepo.findByUser(currentUser.id);
       setAccounts(userAccounts);
+
+      const accountStore = useAccountStore.getState();
+      await Promise.all(
+        userAccounts.map(async (acc) => {
+          try {
+            const txs = await txRepo.findByAccount(acc.id);
+            const calc = calculateVaultBalances(txs);
+            accountStore.replaceBalance(acc.id, calc);
+          } catch (syncErr) {
+            console.warn(`[AccountsList] Balance sync warning for ${acc.id}:`, syncErr);
+          }
+        })
+      );
     } catch (error) {
       console.error('[AccountsList] Failed to load accounts:', error);
       Alert.alert('Error', 'Failed to load accounts');
@@ -56,13 +78,17 @@ export default function AccountsListScreen() {
       setLoading(false);
       setRefreshing(false);
     }
-  };
+  }, [currentUser]);
 
   useFocusEffect(
     useCallback(() => {
       loadAccounts();
-    }, [currentUser?.id])
+    }, [loadAccounts])
   );
+
+  useEffect(() => {
+    loadAccounts();
+  }, [loadAccounts, dataRevision]);
 
   const handleRefresh = () => {
     setRefreshing(true);
@@ -90,7 +116,8 @@ export default function AccountsListScreen() {
 
   const renderAccount = ({ item }: { item: Account }) => {
     const isCurrent = item.id === currentAccountId;
-    const balance = getAccountBalance(item.id);
+    const rawBalance = balances[item.id];
+    const balance = rawBalance ? normalizeAccountBalance(rawBalance, item.id) : null;
 
     return (
       <View
@@ -121,8 +148,7 @@ export default function AccountsListScreen() {
 
             {balance && (
               <Text style={styles.balance}>
-                {item.currency === 'USD' ? '$' : item.currency}{' '}
-                {balance.totalBalance.toFixed(2)}
+                {formatCurrency(balance.totalBalance, item.currency)}
               </Text>
             )}
           </View>
@@ -155,8 +181,9 @@ export default function AccountsListScreen() {
 
   return (
     <View style={styles.container}>
-      <FlashList estimatedItemSize={84}
+      <FlashList
         data={accounts}
+        extraData={{ currentAccountId, balances }}
         renderItem={renderAccount}
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.listContent}

@@ -602,7 +602,7 @@ async function resyncBalancesFromTransactions(database: SQLite.SQLiteDatabase): 
       }
 
       const calculated = calculateVaultBalances(transactions);
-      accountStore.updateBalance(acc.id, calculated);
+      accountStore.replaceBalance(acc.id, calculated);
     }
 
     // Ensure active accountId is set in both stores

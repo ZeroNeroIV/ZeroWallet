@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
     View,
     Text,
@@ -16,6 +16,7 @@ import { Input } from '../../components/forms/Input';
 import { Button } from '../../components/forms/Button';
 import { CurrencyPicker } from '../../components/forms/CurrencyPicker';
 import { useAuthStore } from '../../store/authStore';
+import { useAccountStore } from '../../store/accountStore';
 import { useSettingsStore } from '../../store/settingsStore';
 import { Account } from '../../types/models';
 import { AccountRepository } from '../../database/repositories/AccountRepository';
@@ -56,7 +57,6 @@ const ACCOUNT_COLORS = [
 export default function AccountSettingsScreen() {
     const navigation = useNavigation<AccountSettingsNavigationProp>();
     const route = useRoute<AccountSettingsRouteProp>();
-    const currentUser = useAuthStore((state) => state.currentUser);
     const themeColors = useThemeColors();
 
     const [account, setAccount] = useState<Account | null>(null);
@@ -68,14 +68,8 @@ export default function AccountSettingsScreen() {
     const [errors, setErrors] = useState<{ name?: string }>({});
 
     const styles = useMemo(() => createStyles(themeColors), [themeColors]);
-    const accountRepo = new AccountRepository();
 
-    // Load account data
-    useEffect(() => {
-        loadAccount();
-    }, [route.params?.accountId]);
-
-    const loadAccount = async () => {
+    const loadAccount = useCallback(async () => {
         const accountId = route.params?.accountId;
         if (!accountId) {
             Alert.alert('Error', 'Account not found');
@@ -84,7 +78,7 @@ export default function AccountSettingsScreen() {
         }
 
         try {
-            const loadedAccount = await accountRepo.findById(accountId);
+            const loadedAccount = await new AccountRepository().findById(accountId);
             if (loadedAccount) {
                 setAccount(loadedAccount);
                 setName(loadedAccount.name);
@@ -100,7 +94,11 @@ export default function AccountSettingsScreen() {
             Alert.alert('Error', 'Failed to load account');
             navigation.goBack();
         }
-    };
+    }, [route.params?.accountId, navigation]);
+
+    useEffect(() => {
+        loadAccount();
+    }, [loadAccount]);
 
     const handleSave = async () => {
         if (!account) return;
@@ -114,15 +112,17 @@ export default function AccountSettingsScreen() {
         setLoading(true);
 
         try {
-            await accountRepo.update(account.id, {
+            await new AccountRepository().update(account.id, {
                 name: name.trim(),
                 currency: selectedCurrency,
                 icon: selectedIcon,
                 color: selectedColor,
             });
 
+            useAccountStore.getState().bumpDataRevision();
+
             const currentAccountId = useAuthStore.getState().currentAccountId;
-            if (account.id === currentAccountId || account.isDefault) {
+            if (account.id === currentAccountId) {
                 useSettingsStore.getState().updateAppSettings({ currency: selectedCurrency });
             }
 

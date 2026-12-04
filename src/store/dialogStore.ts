@@ -33,10 +33,10 @@ interface DialogState {
   promptValue: string;
   setPromptValue: (val: string) => void;
   showDialog: (config: DialogConfig) => void;
-  closeDialog: () => void;
+  closeDialog: (invokeDismiss?: boolean) => void;
 }
 
-export const useDialogStore = create<DialogState>((set) => ({
+export const useDialogStore = create<DialogState>((set, get) => ({
   isOpen: false,
   config: null,
   promptValue: '',
@@ -47,9 +47,9 @@ export const useDialogStore = create<DialogState>((set) => ({
       config,
       promptValue: config.promptDefaultValue || '',
     }),
-  closeDialog: () =>
-    set((state) => {
-      state.config?.onDismiss?.();
-      return { isOpen: false, config: null, promptValue: '' };
-    }),
+  closeDialog: (invokeDismiss: boolean = false) => {
+    const onDismiss = invokeDismiss ? get().config?.onDismiss : undefined;
+    set({ isOpen: false, config: null, promptValue: '' });
+    onDismiss?.();
+  },
 }));

@@ -2,10 +2,22 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { mmkvStorage } from './middleware/mmkvStorage';
-import { roundMoney, normalizeAccountBalance } from '../utils/balanceCalculator';
+import { normalizeAccountBalance } from '../utils/balanceCalculator';
 import { VaultType } from '../domain/vault/VaultType';
 
 import type { AccountState } from '../types/store';
+
+function areBalancesEqual(a: object, b: object): boolean {
+  const aMap = a as Record<string, unknown>;
+  const bMap = b as Record<string, unknown>;
+  const keys = new Set([...Object.keys(aMap), ...Object.keys(bMap)]);
+  for (const key of keys) {
+    if (key.endsWith('Balance') && aMap[key] !== bMap[key]) {
+      return false;
+    }
+  }
+  return true;
+}
 
 // ============================================
 // Account Store
@@ -70,18 +82,32 @@ export const useAccountStore = create<AccountState>()(
 
           const newBalance = normalizeAccountBalance(rawMerged, accountId);
 
-          if (
-            existing &&
-            existing.mainBalance === newBalance.mainBalance &&
-            existing.savingsBalance === newBalance.savingsBalance &&
-            existing.heldBalance === newBalance.heldBalance &&
-            existing.salaryBalance === newBalance.salaryBalance &&
-            existing.emergencyBalance === newBalance.emergencyBalance &&
-            existing.cardBalance === newBalance.cardBalance &&
-            existing.physicalBalance === newBalance.physicalBalance &&
-            existing.totalBalance === newBalance.totalBalance &&
-            existing.availableBalance === newBalance.availableBalance
-          ) {
+          if (existing && areBalancesEqual(existing, newBalance)) {
+            return state;
+          }
+
+          return {
+            balances: {
+              ...state.balances,
+              [accountId]: newBalance,
+            },
+          };
+        });
+      },
+
+      replaceBalance: (accountId, balance) => {
+        set((state) => {
+          const existing = state.balances[accountId];
+          const newBalance = normalizeAccountBalance(
+            {
+              ...balance,
+              accountId,
+              lastUpdated: Date.now(),
+            },
+            accountId
+          );
+
+          if (existing && areBalancesEqual(existing, newBalance)) {
             return state;
           }
 
@@ -100,10 +126,6 @@ export const useAccountStore = create<AccountState>()(
 
         if (!targetId) {
           return null;
-        }
-
-        if (!state.currentAccountId && targetId) {
-          set({ currentAccountId: targetId });
         }
 
         const bal = state.balances[targetId];
@@ -214,7 +236,7 @@ export const useAccountStore = create<AccountState>()(
       },
 
       clearAccounts: () => {
-        set({ balances: {}, isLoading: false });
+        set({ balances: {}, currentAccountId: null, isLoading: false });
         console.log('[AccountStore] All accounts cleared');
       },
     }),
@@ -246,31 +268,28 @@ export const useAccountStore = create<AccountState>()(
           const orig = state.balances[k];
           const norm = normalizeAccountBalance(orig as any, k);
           cleaned[k] = norm;
-          if (
-            norm.salaryBalance !== orig?.salaryBalance ||
-            norm.cardBalance !== orig?.cardBalance ||
-            norm.emergencyBalance !== orig?.emergencyBalance ||
-            norm.physicalBalance !== orig?.physicalBalance
-          ) {
+          if (!orig || !areBalancesEqual(orig, norm)) {
             hasChanges = true;
           }
         }
 
-        if (hasChanges) {
-          useAccountStore.setState({ balances: cleaned });
-        }
+        queueMicrotask(() => {
+          if (hasChanges) {
+            useAccountStore.setState({ balances: cleaned });
+          }
 
-        if (!state.currentAccountId) {
-          try {
-            const { useAuthStore } = require('./authStore');
-            const authId = useAuthStore.getState().currentAccountId;
-            if (authId) {
-              useAccountStore.setState({ currentAccountId: authId });
-            } else if (keys.length > 0) {
-              useAccountStore.setState({ currentAccountId: keys[0] });
-            }
-          } catch {}
-        }
+          if (!state.currentAccountId) {
+            try {
+              const { useAuthStore } = require('./authStore');
+              const authId = useAuthStore.getState().currentAccountId;
+              if (authId) {
+                useAccountStore.setState({ currentAccountId: authId });
+              } else if (keys.length > 0) {
+                useAccountStore.setState({ currentAccountId: keys[0] });
+              }
+            } catch {}
+          }
+        });
       },
     }
   )

@@ -20,6 +20,8 @@ import {
   TextInput,
   ScrollView,
   Pressable,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import { useDialogStore, type DialogButton } from '../../store/dialogStore';
 import { useThemeColors } from '../../hooks/useThemeColors';
@@ -47,22 +49,22 @@ export const SimplizumDialog: React.FC = () => {
       mediumHaptic();
     }
 
-    closeDialog();
+    const currentPrompt = promptValue;
+    const isPrompt = config.type === 'prompt';
+    closeDialog(false);
     if (button.onPress) {
-      // Pass prompt value if this was a prompt dialog
-      button.onPress(config.type === 'prompt' ? promptValue : undefined);
+      button.onPress(isPrompt ? currentPrompt : undefined);
     }
   };
 
   const handleBackdropPress = () => {
     if (config.cancelable !== false) {
       lightHaptic();
-      // Look for a cancel button first
       const cancelBtn = config.buttons?.find((b) => b.style === 'cancel');
+      closeDialog(!cancelBtn?.onPress);
       if (cancelBtn?.onPress) {
         cancelBtn.onPress();
       }
-      closeDialog();
     }
   };
 
@@ -96,7 +98,7 @@ export const SimplizumDialog: React.FC = () => {
           ? [buttons[1], buttons[0]]
           : [buttons[0], buttons[1]];
 
-      const isRightDestructive = rightBtn.style === 'destructive' || isDestructive;
+      const isRightDestructive = rightBtn.style === 'destructive';
 
       return (
         <View style={styles.splitButtonDeck}>
@@ -162,49 +164,54 @@ export const SimplizumDialog: React.FC = () => {
       onRequestClose={handleBackdropPress}
     >
       <Pressable style={styles.backdrop} onPress={handleBackdropPress}>
-        <Pressable
-          style={[styles.dialogCard, isDestructive ? styles.destructiveCard : null]}
-          onPress={(e) => e.stopPropagation()}
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={styles.keyboardWrapper}
         >
-          {/* Header */}
-          <View style={styles.header}>
-            <Text style={[styles.superTag, isDestructive ? styles.destructiveSuper : null]}>
-              {config.superTag || 'SYSTEM NOTICE'}
-            </Text>
-            <Text style={styles.title}>{config.title}</Text>
-          </View>
-
-          {/* Body Message */}
-          {Boolean(config.message) && (
-            <ScrollView
-              style={styles.messageScrollView}
-              contentContainerStyle={styles.messageContent}
-              showsVerticalScrollIndicator={false}
-            >
-              <Text style={styles.messageText}>{config.message}</Text>
-            </ScrollView>
-          )}
-
-          {/* Interactive Input Prompt */}
-          {config.type === 'prompt' && (
-            <View style={styles.promptInputArea}>
-              <TextInput
-                style={styles.promptTextInput}
-                value={promptValue}
-                onChangeText={setPromptValue}
-                placeholder={config.promptPlaceholder || 'Enter input...'}
-                placeholderTextColor={themeColors.textSecondary}
-                secureTextEntry={config.promptSecureTextEntry}
-                keyboardType={config.promptKeyboardType || 'default'}
-                autoCapitalize={config.promptAutoCapitalize || 'none'}
-                autoFocus
-              />
+          <Pressable
+            style={[styles.dialogCard, isDestructive ? styles.destructiveCard : null]}
+            onPress={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <View style={styles.header}>
+              <Text style={[styles.superTag, isDestructive ? styles.destructiveSuper : null]}>
+                {config.superTag || 'SYSTEM NOTICE'}
+              </Text>
+              <Text style={styles.title}>{config.title}</Text>
             </View>
-          )}
 
-          {/* Button Deck */}
-          {renderButtons()}
-        </Pressable>
+            {/* Body Message */}
+            {Boolean(config.message) && (
+              <ScrollView
+                style={styles.messageScrollView}
+                contentContainerStyle={styles.messageContent}
+                showsVerticalScrollIndicator={false}
+              >
+                <Text style={styles.messageText}>{config.message}</Text>
+              </ScrollView>
+            )}
+
+            {/* Interactive Input Prompt */}
+            {config.type === 'prompt' && (
+              <View style={styles.promptInputArea}>
+                <TextInput
+                  style={styles.promptTextInput}
+                  value={promptValue}
+                  onChangeText={setPromptValue}
+                  placeholder={config.promptPlaceholder || 'Enter input...'}
+                  placeholderTextColor={themeColors.textSecondary}
+                  secureTextEntry={config.promptSecureTextEntry}
+                  keyboardType={config.promptKeyboardType || 'default'}
+                  autoCapitalize={config.promptAutoCapitalize || 'none'}
+                  autoFocus
+                />
+              </View>
+            )}
+
+            {/* Button Deck */}
+            {renderButtons()}
+          </Pressable>
+        </KeyboardAvoidingView>
       </Pressable>
     </Modal>
   );
@@ -218,6 +225,11 @@ const createStyles = (theme: any) =>
       justifyContent: 'center',
       alignItems: 'center',
       padding: spacing.lg,
+    },
+    keyboardWrapper: {
+      width: '100%',
+      alignItems: 'center',
+      justifyContent: 'center',
     },
     dialogCard: {
       width: '100%',
