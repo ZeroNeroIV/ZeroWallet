@@ -24,6 +24,7 @@ import { useThemeColors } from '../../hooks/useThemeColors';
 import { lightHaptic } from '../../services/haptics/hapticFeedback';
 import { useAIChatStore } from '../../store/aiChatStore';
 import { PendingActionCard } from './PendingActionCard';
+import { MarkdownText } from './MarkdownText';
 import { InteractiveChartWidget } from './widgets/InteractiveChartWidget';
 import { InteractiveTransactionWidget } from './widgets/InteractiveTransactionWidget';
 import { FinancialInsightWidget } from './widgets/FinancialInsightWidget';
@@ -87,9 +88,13 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({ message }) => {
         </View>
 
         {/* Message Content */}
-        <Text style={[styles.bodyText, message.isError ? styles.errorText : null]}>
-          {message.content}
-        </Text>
+        {isUser || message.isError ? (
+          <Text style={[styles.bodyText, message.isError ? styles.errorText : null]}>
+            {message.content}
+          </Text>
+        ) : (
+          <MarkdownText content={message.content} />
+        )}
 
         {/* Debug Function Calls if any */}
         {message.functionCalls && message.functionCalls.length > 0 && (
