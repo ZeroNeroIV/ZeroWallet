@@ -1,6 +1,6 @@
 // SQLite Database Schema Definitions
 
-export const SCHEMA_VERSION = 14;
+export const SCHEMA_VERSION = 15;
 
 // All wallet keys allowed in vault_type columns (v6+)
 export const VAULT_TYPE_CHECK = `('main', 'savings', 'held', 'salary', 'emergency', 'card', 'physical')`;
@@ -54,12 +54,14 @@ export const CREATE_TRANSACTIONS_TABLE = `
   CREATE TABLE IF NOT EXISTS transactions (
     id TEXT PRIMARY KEY,
     account_id TEXT NOT NULL,
-    type TEXT NOT NULL CHECK(type IN ('income', 'expense')),
+    type TEXT NOT NULL CHECK(type IN ('income', 'expense', 'transfer')),
     amount REAL NOT NULL,
     category_id TEXT NOT NULL,
     description TEXT,
     date INTEGER NOT NULL,
     vault_type TEXT NOT NULL,
+    wallet_id TEXT,
+    destination_wallet_id TEXT,
     is_recurring INTEGER NOT NULL DEFAULT 0,
     recurring_expense_id TEXT,
     subscription_id TEXT,
@@ -122,6 +124,7 @@ export const CREATE_RECURRING_EXPENSES_TABLE = `
 export const CREATE_RECURRING_TRANSACTIONS_TABLE = `
   CREATE TABLE IF NOT EXISTS recurring_transactions (
     id TEXT PRIMARY KEY,
+    account_id TEXT,
     wallet_id TEXT NOT NULL,
     destination_wallet_id TEXT,
     name TEXT NOT NULL,
@@ -140,7 +143,8 @@ export const CREATE_RECURRING_TRANSACTIONS_TABLE = `
     is_subscription INTEGER NOT NULL DEFAULT 0,
     is_active INTEGER NOT NULL DEFAULT 1,
     created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
+    updated_at INTEGER NOT NULL,
+    FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
   );
 `;
 
@@ -269,8 +273,10 @@ export const CREATE_INDEXES = [
   // Budgets indexes
   'CREATE INDEX IF NOT EXISTS idx_budgets_account ON budgets(account_id);',
   'CREATE INDEX IF NOT EXISTS idx_budgets_category ON budgets(category_id);',
+  'CREATE UNIQUE INDEX IF NOT EXISTS idx_budgets_account_category ON budgets(account_id, category_id);',
 
   // Unified Recurring Transactions indexes
+  'CREATE INDEX IF NOT EXISTS idx_recurring_tx_account ON recurring_transactions(account_id);',
   'CREATE INDEX IF NOT EXISTS idx_recurring_tx_wallet ON recurring_transactions(wallet_id);',
   'CREATE INDEX IF NOT EXISTS idx_recurring_tx_next ON recurring_transactions(next_run_date);',
   'CREATE INDEX IF NOT EXISTS idx_recurring_tx_active ON recurring_transactions(is_active);',

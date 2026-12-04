@@ -90,6 +90,9 @@ async function applyMigration(
     case 14:
       await migration_v14(database);
       break;
+    case 15:
+      await migration_v15(database);
+      break;
 
     default:
       console.warn(`[Migrations] No migration defined for version ${version}`);
@@ -316,8 +319,21 @@ async function migration_v6(database: any): Promise<void> {
   for (const { table, create, columns, indexes } of rebuilds) {
     await database.executeSql(`DROP TABLE IF EXISTS ${table}_new;`);
     await database.executeSql(create);
+    const selectColumns = columns
+      .split(',')
+      .map((col) => col.trim())
+      .map((col) =>
+        col === 'vault_type'
+          ? `CASE
+              WHEN LOWER(TRIM(COALESCE(vault_type, ''))) IN ('savings', 'saving', 'investment') THEN 'savings'
+              WHEN LOWER(TRIM(COALESCE(vault_type, ''))) IN ('held', 'hold', 'bills', 'bill', 'third_party', 'third-party', 'salary') THEN 'held'
+              ELSE 'main'
+            END AS vault_type`
+          : col
+      )
+      .join(', ');
     await database.executeSql(
-      `INSERT INTO ${table}_new (${columns}) SELECT ${columns} FROM ${table};`
+      `INSERT INTO ${table}_new (${columns}) SELECT ${selectColumns} FROM ${table};`
     );
     // Move the original aside (NOT dropped): a kill here leaves either the
     // original or the backup intact, never data loss
@@ -455,19 +471,38 @@ async function migration_v9(database: any): Promise<void> {
     );
   `);
 
-  // 3. Copy existing wallets if table exists
-  try {
-    await database.executeSql(`
-      INSERT OR IGNORE INTO wallets_new (id, account_id, name, icon, color, is_default, created_at, updated_at)
-      SELECT id, account_id, name, icon, color, is_default, created_at, updated_at FROM wallets;
-    `);
-  } catch (copyErr) {
-    console.warn('[Migration v9] Notice copying existing wallets (table might be new):', copyErr);
-  }
+  // 3. Copy existing wallets if table exists, without swallowing genuine SQL errors
+  const [walletTableRes] = await database.executeSql(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'wallets';"
+  );
+  const hasExistingWallets = walletTableRes.rows.length > 0;
 
-  // 4. Atomic-like table replacement
-  await database.executeSql('DROP TABLE IF EXISTS wallets_backup;');
-  await database.executeSql('ALTER TABLE wallets RENAME TO wallets_backup;');
+  if (hasExistingWallets) {
+    const [walletColsRes] = await database.executeSql('PRAGMA table_info(wallets);');
+    const walletCols: string[] = [];
+    for (let i = 0; i < walletColsRes.rows.length; i++) {
+      walletCols.push(String(walletColsRes.rows.item(i).name));
+    }
+
+    if (walletCols.length > 0) {
+      const updatedAtExpr = walletCols.includes('updated_at')
+        ? 'COALESCE(updated_at, created_at, 0)'
+        : walletCols.includes('created_at')
+          ? 'COALESCE(created_at, 0)'
+          : '0';
+      const isDefaultExpr = walletCols.includes('is_default')
+        ? "CASE WHEN is_default IN (1, '1', 'true', 'TRUE') THEN 1 ELSE 0 END"
+        : '0';
+      await database.executeSql(`
+        INSERT OR IGNORE INTO wallets_new (id, account_id, name, icon, color, is_default, created_at, updated_at)
+        SELECT id, account_id, name, icon, color, ${isDefaultExpr}, COALESCE(created_at, 0), ${updatedAtExpr} FROM wallets;
+      `);
+    }
+
+    // 4. Atomic-like table replacement
+    await database.executeSql('DROP TABLE IF EXISTS wallets_backup;');
+    await database.executeSql('ALTER TABLE wallets RENAME TO wallets_backup;');
+  }
   await database.executeSql('ALTER TABLE wallets_new RENAME TO wallets;');
   await database.executeSql('CREATE INDEX IF NOT EXISTS idx_wallets_account ON wallets(account_id);');
 
@@ -705,7 +740,9 @@ export async function migration_v12(database: SQLite.SQLiteDatabase): Promise<vo
 
   // Populate wallet_id from vault_type for existing records
   try {
-    await database.executeSql('UPDATE transactions SET wallet_id = vault_type WHERE wallet_id IS NULL OR wallet_id = "";');
+    await database.executeSql(
+      "UPDATE transactions SET wallet_id = vault_type WHERE wallet_id IS NULL OR wallet_id = '';"
+    );
   } catch (err: any) {
     console.warn('[Migration v12] populate wallet_id warning:', err);
   }
@@ -957,6 +994,296 @@ export async function migration_v14(database: SQLite.SQLiteDatabase): Promise<vo
   }
 
   console.log('[Migration v14] Successfully applied migration v14');
+}
+
+/**
+ * Migration v15: Repair broken transaction_images FK, widen transactions.type CHECK for 'transfer',
+ * normalize text booleans across tables, backfill recurring_transactions.account_id, and
+ * enforce unique (account_id, category_id) budgets.
+ */
+export async function migration_v15(database: SQLite.SQLiteDatabase): Promise<void> {
+  console.log('[Migration v15] Starting comprehensive integrity repair and schema v15 upgrade');
+
+  const getTableCols = async (tableName: string): Promise<string[]> => {
+    const [colsRes] = await database.executeSql(`PRAGMA table_info(${tableName});`);
+    const cols: string[] = [];
+    for (let i = 0; i < colsRes.rows.length; i++) {
+      cols.push(String(colsRes.rows.item(i).name));
+    }
+    return cols;
+  };
+
+  // (a) Rebuild transaction_images if SQLite table rename rewrote FK to "transactions_backup"
+  const [imgTableRes] = await database.executeSql(
+    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'transaction_images';"
+  );
+  if (imgTableRes.rows.length > 0) {
+    const imgSql = String(imgTableRes.rows.item(0).sql || '');
+    if (/transactions_backup/i.test(imgSql)) {
+      const [imgIdxRes] = await database.executeSql(
+        "SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'transaction_images' AND sql IS NOT NULL;"
+      );
+      const imgIdxSqls: string[] = [];
+      for (let i = 0; i < imgIdxRes.rows.length; i++) {
+        const idxSql = imgIdxRes.rows.item(i).sql;
+        if (idxSql) imgIdxSqls.push(String(idxSql));
+      }
+
+      const imgCols = await getTableCols('transaction_images');
+      const imgColList = imgCols.join(', ');
+      const fixedImgSql = imgSql
+        .replace(
+          /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["'`[]?transaction_images["'`\]]?/i,
+          'CREATE TABLE transaction_images_new'
+        )
+        .replace(/REFERENCES\s+["'`[]?transactions_backup["'`\]]?/gi, 'REFERENCES transactions');
+
+      await database.executeSql('DROP TABLE IF EXISTS transaction_images_new;');
+      await database.executeSql(fixedImgSql);
+      if (imgColList) {
+        await database.executeSql(
+          `INSERT INTO transaction_images_new (${imgColList}) SELECT ${imgColList} FROM transaction_images;`
+        );
+      }
+      await database.executeSql('DROP TABLE IF EXISTS transaction_images_backup;');
+      await database.executeSql(
+        'ALTER TABLE transaction_images RENAME TO transaction_images_backup;'
+      );
+      await database.executeSql('ALTER TABLE transaction_images_new RENAME TO transaction_images;');
+      await database.executeSql('DROP TABLE IF EXISTS transaction_images_backup;');
+
+      for (const idxSql of imgIdxSqls) {
+        await database.executeSql(
+          idxSql.replace(
+            /^CREATE\s+(UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?/i,
+            (_m, uniq) => `CREATE ${uniq ? 'UNIQUE ' : ''}INDEX IF NOT EXISTS `
+          )
+        );
+      }
+      await database.executeSql(
+        'CREATE INDEX IF NOT EXISTS idx_tx_images_tx ON transaction_images(transaction_id);'
+      );
+    }
+  }
+
+  // (b) Rebuild transactions if CHECK constraint lacks 'transfer'
+  const [txTableRes] = await database.executeSql(
+    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'transactions';"
+  );
+  if (txTableRes.rows.length > 0) {
+    const txSql = String(txTableRes.rows.item(0).sql || '');
+    if (txSql && !/\btransfer\b/i.test(txSql)) {
+      const [txIdxRes] = await database.executeSql(
+        "SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'transactions' AND sql IS NOT NULL;"
+      );
+      const txIdxSqls: string[] = [];
+      for (let i = 0; i < txIdxRes.rows.length; i++) {
+        const idxSql = txIdxRes.rows.item(i).sql;
+        if (idxSql) txIdxSqls.push(String(idxSql));
+      }
+
+      const txCols = await getTableCols('transactions');
+      const txColList = txCols.join(', ');
+      let widenedTxSql = txSql.replace(
+        /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["'`[]?transactions["'`\]]?/i,
+        'CREATE TABLE transactions_new'
+      );
+      if (/CHECK\s*\(\s*type\s+IN\s*\([^)]+\)\s*\)/i.test(widenedTxSql)) {
+        widenedTxSql = widenedTxSql.replace(
+          /CHECK\s*\(\s*type\s+IN\s*\([^)]+\)\s*\)/gi,
+          "CHECK(type IN ('income', 'expense', 'transfer'))"
+        );
+      }
+
+      await database.executeSql('DROP TABLE IF EXISTS transactions_new;');
+      await database.executeSql(widenedTxSql);
+      if (txColList) {
+        await database.executeSql(
+          `INSERT INTO transactions_new (${txColList}) SELECT ${txColList} FROM transactions;`
+        );
+      }
+      await database.executeSql('DROP TABLE IF EXISTS transactions_backup;');
+      await database.executeSql('ALTER TABLE transactions RENAME TO transactions_backup;');
+      await database.executeSql('ALTER TABLE transactions_new RENAME TO transactions;');
+      await database.executeSql('DROP TABLE IF EXISTS transactions_backup;');
+
+      for (const idxSql of txIdxSqls) {
+        await database.executeSql(
+          idxSql.replace(
+            /^CREATE\s+(UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?/i,
+            (_m, uniq) => `CREATE ${uniq ? 'UNIQUE ' : ''}INDEX IF NOT EXISTS `
+          )
+        );
+      }
+      if (txCols.includes('account_id') && txCols.includes('date')) {
+        await database.executeSql(
+          'CREATE INDEX IF NOT EXISTS idx_tx_account_date ON transactions(account_id, date DESC);'
+        );
+      }
+      if (txCols.includes('account_id') && txCols.includes('vault_type')) {
+        await database.executeSql(
+          'CREATE INDEX IF NOT EXISTS idx_tx_account_vault ON transactions(account_id, vault_type);'
+        );
+      }
+      if (txCols.includes('category_id')) {
+        await database.executeSql(
+          'CREATE INDEX IF NOT EXISTS idx_tx_category ON transactions(category_id);'
+        );
+      }
+      if (txCols.includes('date')) {
+        await database.executeSql(
+          'CREATE INDEX IF NOT EXISTS idx_tx_date ON transactions(date DESC);'
+        );
+      }
+      if (txCols.includes('account_id') && txCols.includes('wallet_id')) {
+        await database.executeSql(
+          'CREATE INDEX IF NOT EXISTS idx_tx_account_wallet ON transactions(account_id, wallet_id);'
+        );
+      }
+    }
+  }
+
+  // (c) Normalize text booleans across tables
+  const booleanColumns: Array<{ table: string; column: string }> = [
+    { table: 'accounts', column: 'is_default' },
+    { table: 'categories', column: 'is_default' },
+    { table: 'transactions', column: 'is_recurring' },
+    { table: 'goals', column: 'is_completed' },
+    { table: 'wallets', column: 'is_default' },
+    { table: 'budgets', column: 'rollover' },
+  ];
+  for (const { table, column } of booleanColumns) {
+    const cols = await getTableCols(table);
+    if (cols.includes(column)) {
+      await database.executeSql(`
+        UPDATE ${table}
+        SET ${column} = CASE
+          WHEN LOWER(TRIM(${column})) IN ('true', '1') THEN 1
+          ELSE 0
+        END
+        WHERE typeof(${column}) = 'text';
+      `);
+    }
+  }
+
+  // (d) Ensure recurring_transactions has account_id and backfill it
+  const rtCols = await getTableCols('recurring_transactions');
+  if (rtCols.length > 0) {
+    if (!rtCols.includes('account_id')) {
+      await database.executeSql('ALTER TABLE recurring_transactions ADD COLUMN account_id TEXT;');
+    }
+
+    const [subsTableRes] = await database.executeSql(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'subscriptions';"
+    );
+    if (subsTableRes.rows.length > 0) {
+      await database.executeSql(`
+        UPDATE recurring_transactions
+        SET account_id = (
+          SELECT s.account_id FROM subscriptions s
+          WHERE s.id = recurring_transactions.id
+          LIMIT 1
+        )
+        WHERE (account_id IS NULL OR account_id = '')
+          AND EXISTS (
+            SELECT 1 FROM subscriptions s
+            WHERE s.id = recurring_transactions.id
+              AND s.account_id IS NOT NULL
+              AND s.account_id != ''
+          );
+      `);
+    }
+
+    const [recExpTableRes] = await database.executeSql(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'recurring_expenses';"
+    );
+    if (recExpTableRes.rows.length > 0) {
+      await database.executeSql(`
+        UPDATE recurring_transactions
+        SET account_id = (
+          SELECT re.account_id FROM recurring_expenses re
+          WHERE re.id = recurring_transactions.id
+          LIMIT 1
+        )
+        WHERE (account_id IS NULL OR account_id = '')
+          AND EXISTS (
+            SELECT 1 FROM recurring_expenses re
+            WHERE re.id = recurring_transactions.id
+              AND re.account_id IS NOT NULL
+              AND re.account_id != ''
+          );
+      `);
+    }
+
+    const [walletTableRes] = await database.executeSql(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'wallets';"
+    );
+    if (walletTableRes.rows.length > 0 && rtCols.includes('wallet_id')) {
+      await database.executeSql(`
+        UPDATE recurring_transactions
+        SET account_id = (
+          SELECT MIN(w.account_id) FROM wallets w
+          WHERE w.id = recurring_transactions.wallet_id
+        )
+        WHERE (account_id IS NULL OR account_id = '')
+          AND wallet_id IS NOT NULL
+          AND wallet_id != ''
+          AND (
+            SELECT COUNT(DISTINCT w.account_id) FROM wallets w
+            WHERE w.id = recurring_transactions.wallet_id
+          ) = 1;
+      `);
+    }
+
+    const [accTableRes] = await database.executeSql(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'accounts';"
+    );
+    if (accTableRes.rows.length > 0) {
+      await database.executeSql(`
+        UPDATE recurring_transactions
+        SET account_id = (
+          SELECT id FROM accounts
+          ORDER BY CASE WHEN is_default = 1 THEN 0 ELSE 1 END, created_at ASC
+          LIMIT 1
+        )
+        WHERE (account_id IS NULL OR account_id = '')
+          AND EXISTS (SELECT 1 FROM accounts);
+      `);
+    }
+
+    await database.executeSql(
+      'CREATE INDEX IF NOT EXISTS idx_recurring_tx_account ON recurring_transactions(account_id);'
+    );
+  }
+
+  // (e) Deduplicate budgets on (account_id, category_id) and enforce unique index
+  const budgetCols = await getTableCols('budgets');
+  if (budgetCols.length > 0) {
+    await database.executeSql(`
+      DELETE FROM budgets
+      WHERE rowid NOT IN (
+        SELECT b1.rowid
+        FROM budgets b1
+        WHERE NOT EXISTS (
+          SELECT 1 FROM budgets b2
+          WHERE b2.account_id IS b1.account_id
+            AND b2.category_id IS b1.category_id
+            AND (
+              COALESCE(b2.updated_at, b2.created_at, 0) > COALESCE(b1.updated_at, b1.created_at, 0)
+              OR (
+                COALESCE(b2.updated_at, b2.created_at, 0) = COALESCE(b1.updated_at, b1.created_at, 0)
+                AND b2.rowid > b1.rowid
+              )
+            )
+        )
+      );
+    `);
+    await database.executeSql(
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_budgets_account_category ON budgets(account_id, category_id);'
+    );
+  }
+
+  console.log('[Migration v15] Successfully applied migration v15');
 }
 
 

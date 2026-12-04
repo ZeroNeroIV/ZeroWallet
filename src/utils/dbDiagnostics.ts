@@ -2,6 +2,7 @@
 // FOR DEVELOPMENT USE ONLY
 import { getDatabase } from '../database';
 import { runMigrations } from '../database/migrations';
+import { healDatabase } from '../database/dataHealer';
 import { SCHEMA_VERSION } from '../database/schema';
 
 /**
@@ -82,9 +83,17 @@ export async function runManualMigration() {
       return { success: true, message: 'Already up to date' };
     }
 
-    // Run migrations
+    // Run migrations under safe SQLite table-rebuild PRAGMAs
     console.log('[DBDiag] Running migrations...');
-    await runMigrations(db, currentVersion, SCHEMA_VERSION);
+    await db.executeSql('PRAGMA foreign_keys = OFF;');
+    await db.executeSql('PRAGMA legacy_alter_table = ON;');
+    try {
+      await runMigrations(db, currentVersion, SCHEMA_VERSION);
+      await healDatabase(db);
+    } finally {
+      await db.executeSql('PRAGMA legacy_alter_table = OFF;');
+      await db.executeSql('PRAGMA foreign_keys = ON;');
+    }
 
     // Update schema version
     await db.executeSql(

@@ -87,4 +87,66 @@ describe('QueryBuilder', () => {
     expect(sql).toBe('DELETE FROM transactions WHERE account_id = ?');
     expect(params).toEqual(['acc-999']);
   });
+
+  it('adds LIMIT -1 when OFFSET is specified without LIMIT', () => {
+    const qb = createQueryBuilder('transactions')
+      .select('id')
+      .where('account_id', 'acc-1')
+      .offset(20);
+
+    const { sql, params } = qb.toSql();
+    expect(sql).toBe('SELECT id FROM transactions WHERE account_id = ? LIMIT -1 OFFSET 20');
+    expect(params).toEqual(['acc-1']);
+  });
+
+  it('converts null equality and inequality in where() to IS NULL / IS NOT NULL', () => {
+    const qb = createQueryBuilder('transactions')
+      .where('deleted_at', '=', null)
+      .andWhere('category_id', '!=', null);
+
+    const { sql, params } = qb.toSql();
+    expect(sql).toBe('SELECT * FROM transactions WHERE deleted_at IS NULL AND category_id IS NOT NULL');
+    expect(params).toEqual([]);
+  });
+
+  it('translates ILIKE operator to case-insensitive LOWER() LIKE LOWER()', () => {
+    const qb = createQueryBuilder('transactions').where('description', 'ILIKE', '%Coffee%');
+
+    const { sql, params } = qb.toSql();
+    expect(sql).toBe('SELECT * FROM transactions WHERE LOWER(description) LIKE LOWER(?)');
+    expect(params).toEqual(['%Coffee%']);
+  });
+
+  it('handles IN and NOT IN arrays and guards empty arrays safely', () => {
+    const qbNonEmpty = createQueryBuilder('debts')
+      .where('status', 'IN', ['pending', 'partial'])
+      .andWhere('type', 'NOT IN', ['archived']);
+    expect(qbNonEmpty.toSql()).toEqual({
+      sql: 'SELECT * FROM debts WHERE status IN (?, ?) AND type NOT IN (?)',
+      params: ['pending', 'partial', 'archived'],
+    });
+
+    const qbEmptyIn = createQueryBuilder('debts').where('status', 'IN', []);
+    expect(qbEmptyIn.toSql()).toEqual({
+      sql: 'SELECT * FROM debts WHERE (1 = 0)',
+      params: [],
+    });
+
+    const qbEmptyNotIn = createQueryBuilder('debts').where('status', 'NOT IN', []);
+    expect(qbEmptyNotIn.toSql()).toEqual({
+      sql: 'SELECT * FROM debts WHERE (1 = 1)',
+      params: [],
+    });
+  });
+
+  it('unions keys across heterogeneous batch INSERT rows and coerces undefined to null', () => {
+    const qb = createQueryBuilder('wallets').insert([
+      { id: 'w-1', name: 'Main' },
+      { id: 'w-2', color: '#FF0000' },
+    ]);
+
+    const { sql, params } = qb.toSql();
+    expect(sql).toBe('INSERT INTO wallets (id, name, color) VALUES (?, ?, ?), (?, ?, ?)');
+    expect(params).toEqual(['w-1', 'Main', null, 'w-2', null, '#FF0000']);
+  });
 });

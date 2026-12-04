@@ -234,8 +234,26 @@ export class QueryBuilder<T = Record<string, any>> {
           params.push(...clause.params);
         }
       } else if (clause.column && clause.operator) {
-        parts.push(`${prefix}${clause.column} ${clause.operator} ?`);
-        params.push(clause.value);
+        if (clause.value === null && (clause.operator === '=' || clause.operator === '!=' || clause.operator === '<>')) {
+          parts.push(
+            `${prefix}${clause.column} ${clause.operator === '=' ? 'IS NULL' : 'IS NOT NULL'}`
+          );
+        } else if (clause.operator === 'ILIKE') {
+          parts.push(`${prefix}LOWER(${clause.column}) LIKE LOWER(?)`);
+          params.push(clause.value);
+        } else if (clause.operator === 'IN' || clause.operator === 'NOT IN') {
+          const vals = Array.isArray(clause.value) ? clause.value : [clause.value];
+          if (vals.length === 0) {
+            parts.push(`${prefix}(${clause.operator === 'IN' ? '1 = 0' : '1 = 1'})`);
+          } else {
+            const placeholders = vals.map(() => '?').join(', ');
+            parts.push(`${prefix}${clause.column} ${clause.operator} (${placeholders})`);
+            params.push(...vals);
+          }
+        } else {
+          parts.push(`${prefix}${clause.column} ${clause.operator} ?`);
+          params.push(clause.value);
+        }
       }
     });
 
@@ -264,6 +282,8 @@ export class QueryBuilder<T = Record<string, any>> {
 
     if (this.limitValue !== undefined) {
       sql += ` LIMIT ${this.limitValue}`;
+    } else if (this.offsetValue !== undefined) {
+      sql += ' LIMIT -1';
     }
 
     if (this.offsetValue !== undefined) {
@@ -285,12 +305,17 @@ export class QueryBuilder<T = Record<string, any>> {
       throw new Error('[QueryBuilder] No rows provided for INSERT');
     }
 
-    const firstRow = this.insertRows[0];
-    const columns = Object.keys(firstRow);
+    const columnSet = new Set<string>();
+    for (const row of this.insertRows) {
+      for (const key of Object.keys(row)) {
+        columnSet.add(key);
+      }
+    }
+    const columns = Array.from(columnSet);
     const params: any[] = [];
 
     const rowPlaceholders = this.insertRows.map((row) => {
-      const rowVals = columns.map((col) => row[col]);
+      const rowVals = columns.map((col) => (row[col] === undefined ? null : row[col]));
       params.push(...rowVals);
       return `(${columns.map(() => '?').join(', ')})`;
     });

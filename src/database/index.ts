@@ -11,53 +11,80 @@ SQLite.enablePromise(true);
 SQLite.DEBUG(false);
 
 let db: SQLite.SQLiteDatabase | null = null;
+let initPromise: Promise<SQLite.SQLiteDatabase> | null = null;
+let txQueue: Promise<unknown> = Promise.resolve();
 
 // ============================================
 // Database Initialization
 // ============================================
 
 export async function initDatabase(): Promise<SQLite.SQLiteDatabase> {
-  try {
-    if (db) {
-      console.log('[DB] Database already initialized');
-      return db;
-    }
-
-    console.log('[DB] Opening database...');
-    db = await SQLite.openDatabase({
-      name: 'wallet.db',
-      location: 'default',
-    });
-
-    console.log('[DB] Database opened successfully');
-
-    // Keep foreign keys OFF during table creation, migration, and data healing
-    // to allow safe table rebuilds and healing of legacy data formats
-    await db.executeSql('PRAGMA foreign_keys = OFF;');
-    await db.executeSql('PRAGMA journal_mode = WAL;');
-    await db.executeSql('PRAGMA synchronous = NORMAL;');
-
-    // Create all tables
-    await createTables(db);
-
-    // Create indexes
-    await createIndexes(db);
-
-    // Check schema version and run migrations if needed
-    await checkAndRunMigrations(db);
-
-    // Heal and normalize legacy data (backward compatibility)
-    await healDatabase(db);
-
-    // Enforce foreign keys now that data is clean and consistent
-    await db.executeSql('PRAGMA foreign_keys = ON;');
-
-    console.log('[DB] Database initialization complete');
+  if (db) {
+    console.log('[DB] Database already initialized');
     return db;
-  } catch (error) {
-    console.error('[DB] Failed to initialize database:', error);
-    throw error;
   }
+
+  if (initPromise) {
+    return initPromise;
+  }
+
+  initPromise = (async () => {
+    let openedDb: SQLite.SQLiteDatabase | null = null;
+    try {
+      console.log('[DB] Opening database...');
+      openedDb = await SQLite.openDatabase({
+        name: 'wallet.db',
+        location: 'default',
+      });
+
+      console.log('[DB] Database opened successfully');
+
+      // Keep foreign keys OFF and legacy_alter_table ON during table creation,
+      // migration, and data healing so ALTER TABLE ... RENAME TO does not rewrite
+      // child table FKs to *_backup on SQLite >= 3.26.
+      await openedDb.executeSql('PRAGMA foreign_keys = OFF;');
+      await openedDb.executeSql('PRAGMA legacy_alter_table = ON;');
+      await openedDb.executeSql('PRAGMA journal_mode = WAL;');
+      await openedDb.executeSql('PRAGMA synchronous = NORMAL;');
+
+      try {
+        // Create all tables
+        await createTables(openedDb);
+
+        // Check schema version and run migrations before creating indexes
+        // so upgraded tables have any newly indexed columns ready
+        await checkAndRunMigrations(openedDb);
+
+        // Create indexes
+        await createIndexes(openedDb);
+
+        // Heal and normalize legacy data (backward compatibility)
+        await healDatabase(openedDb);
+      } finally {
+        await openedDb.executeSql('PRAGMA legacy_alter_table = OFF;');
+        await openedDb.executeSql('PRAGMA foreign_keys = ON;');
+      }
+
+      db = openedDb;
+      console.log('[DB] Database initialization complete');
+      return openedDb;
+    } catch (error) {
+      if (openedDb) {
+        try {
+          await openedDb.close();
+        } catch {
+          // Ignore close error during failed init
+        }
+      }
+      db = null;
+      console.error('[DB] Failed to initialize database:', error);
+      throw error;
+    } finally {
+      initPromise = null;
+    }
+  })();
+
+  return initPromise;
 }
 
 // ============================================
@@ -174,38 +201,47 @@ export interface TransactionExecutor {
 
 /**
  * Execute a series of database operations atomically with explicit BEGIN / COMMIT / ROLLBACK.
- * Guarantees all-or-nothing execution without promise tick loss.
+ * Serialized on a promise queue so concurrent transactions cannot overlap on SQLite.
  */
 export async function withTransaction<T>(
   callback: (tx: TransactionExecutor) => Promise<T>
 ): Promise<T> {
-  const database = getDatabase();
+  const run = async (): Promise<T> => {
+    const database = getDatabase();
 
-  await database.executeSql('BEGIN IMMEDIATE TRANSACTION;');
-  try {
-    const txExecutor: TransactionExecutor = {
-      executeSql: async <R = any>(sql: string, params: any[] = []): Promise<R[]> => {
-        const [result] = await database.executeSql(sql, params);
-        const rows: R[] = [];
-        for (let i = 0; i < result.rows.length; i++) {
-          rows.push(result.rows.item(i));
-        }
-        return rows;
-      },
-    };
-
-    const result = await callback(txExecutor);
-    await database.executeSql('COMMIT;');
-    return result;
-  } catch (error) {
+    await database.executeSql('BEGIN IMMEDIATE TRANSACTION;');
     try {
-      await database.executeSql('ROLLBACK;');
-    } catch (rollbackError) {
-      console.error('[DB] Rollback failed:', rollbackError);
+      const txExecutor: TransactionExecutor = {
+        executeSql: async <R = any>(sql: string, params: any[] = []): Promise<R[]> => {
+          const [result] = await database.executeSql(sql, params);
+          const rows: R[] = [];
+          for (let i = 0; i < result.rows.length; i++) {
+            rows.push(result.rows.item(i));
+          }
+          return rows;
+        },
+      };
+
+      const result = await callback(txExecutor);
+      await database.executeSql('COMMIT;');
+      return result;
+    } catch (error) {
+      try {
+        await database.executeSql('ROLLBACK;');
+      } catch (rollbackError) {
+        console.error('[DB] Rollback failed:', rollbackError);
+      }
+      console.error('[DB] Transaction failed and rolled back:', error);
+      throw error;
     }
-    console.error('[DB] Transaction failed and rolled back:', error);
-    throw error;
-  }
+  };
+
+  const next = txQueue.then(run, run);
+  txQueue = next.then(
+    () => undefined,
+    () => undefined
+  );
+  return next;
 }
 
 /**
@@ -271,6 +307,7 @@ export async function closeDatabase(): Promise<void> {
     try {
       await db.close();
       db = null;
+      initPromise = null;
       console.log('[DB] Database closed successfully');
     } catch (error) {
       console.error('[DB] Failed to close database:', error);
@@ -311,14 +348,16 @@ export async function deleteAllUserData(): Promise<void> {
       throw new Error('Database not initialized');
     }
 
-    console.log('[DB] Deleting all user data across all 10 tables...');
+    console.log('[DB] Deleting all user data across all 12 tables...');
 
     // Delete data in strict reverse dependency order inside an atomic transaction
     await withTransaction(async (tx) => {
       await tx.executeSql('DELETE FROM transaction_images;');
       await tx.executeSql('DELETE FROM transactions;');
+      await tx.executeSql('DELETE FROM recurring_transactions;');
       await tx.executeSql('DELETE FROM recurring_expenses;');
       await tx.executeSql('DELETE FROM subscriptions;');
+      await tx.executeSql('DELETE FROM budgets;');
       await tx.executeSql('DELETE FROM debts;');
       await tx.executeSql('DELETE FROM goals;');
       await tx.executeSql('DELETE FROM wallets;');
